@@ -23,6 +23,7 @@ class SlackMarkdownConverter:
         """
         self.encoding = encoding
         self.in_code_block = False
+        self.code_fence: Optional[Tuple[str, int]] = None  # (fence char, fence length) of the open block
         self.table_replacements = {}
         self.plugins: Dict[str, Dict[str, Any]] = {}  # Dictionary to store plugins
         self.plugin_order: List[str] = []  # Plugin execution order
@@ -136,6 +137,7 @@ class SlackMarkdownConverter:
         try:
             markdown = markdown.strip()
             self.in_code_block = False
+            self.code_fence = None
 
             self.table_replacements = {}
 
@@ -213,17 +215,12 @@ class SlackMarkdownConverter:
             
             # Check if this table is inside a code block
             text_before = markdown[:match_start]
-            in_code_block = False
-            lines_before = text_before.split('\n')
-            for line in lines_before:
-                stripped = line.strip()
-                if stripped.startswith('```'):
-                    # Check if it's a code block delimiter (not inline code)
-                    if re.match(r'^```\s*$', stripped) or re.match(r'^```\w+\s*$', stripped):
-                        in_code_block = not in_code_block
+            open_fence = None
+            for line in text_before.split('\n'):
+                open_fence, _ = self._update_code_fence(open_fence, line)
             
             # If inside code block, return original table unchanged
-            if in_code_block:
+            if open_fence is not None:
                 return original_table
 
             table_lines = original_table.strip().split("\n")
@@ -275,6 +272,47 @@ class SlackMarkdownConverter:
 
         return text
 
+    # CommonMark/GFM fenced code block: 0-3 spaces of indentation, then 3+ backticks
+    # or 3+ tildes. A backtick fence's info string may not contain backticks.
+    _FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$")
+    _FENCE_LANGUAGE_RE = re.compile(r"[\w+#.-]+")
+
+    def _update_code_fence(
+        self, open_fence: Optional[Tuple[str, int]], line: str
+    ) -> Tuple[Optional[Tuple[str, int]], Optional[str]]:
+        """
+        Track fenced code block state for a single line.
+
+        Slack only understands triple-backtick code blocks, so every recognised
+        opening or closing fence (backticks or tildes, any length) is normalised
+        to ```.
+
+        Args:
+            open_fence: (char, length) of the currently open fence, or None.
+            line: The line to inspect.
+
+        Returns:
+            The new fence state, and the Slack fence line to emit if ``line`` is
+            a fence delimiter (otherwise None).
+        """
+        if open_fence is None:
+            match = self._FENCE_OPEN_RE.match(line)
+            if not match:
+                return None, None
+            fence = match.group("fence")
+            info = match.group("info").strip().split(maxsplit=1)
+            language = info[0] if info else ""
+            if not self._FENCE_LANGUAGE_RE.fullmatch(language):
+                language = ""
+            return (fence[0], len(fence)), f"```{language}"
+
+        char, length = open_fence
+        # A closing fence uses the same character, is at least as long as the
+        # opening fence, and has no info string.
+        if re.match(r"^ {0,3}" + re.escape(char) + "{" + str(length) + r",}[ \t]*$", line):
+            return None, "```"
+        return open_fence, None
+
     def _convert_line(self, line: str) -> str:
         """
         Convert a single line of Markdown.
@@ -288,13 +326,10 @@ class SlackMarkdownConverter:
         if line.startswith("%%TABLE_PLACEHOLDER_") and line.endswith("%%"):
             return line
 
-        code_block_match = re.match(r"^```(\w*)\s*$", line)
-        if code_block_match:
-            language = code_block_match.group(1)
-            self.in_code_block = not self.in_code_block
-            if self.in_code_block and language:
-                return f"```{language}"
-            return "```"
+        self.code_fence, fence_line = self._update_code_fence(self.code_fence, line)
+        self.in_code_block = self.code_fence is not None
+        if fence_line is not None:
+            return fence_line
 
         if self.in_code_block:
             return line

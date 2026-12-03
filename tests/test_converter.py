@@ -183,6 +183,111 @@ console.log("Hello from JavaScript");
 0 _/12 _ _ _ certbot renew --quiet"""
         self.assertEqual(self.converter.convert(markdown), expected)
 
+    def test_tilde_code_block_is_not_converted(self):
+        # GHSA-7654-6cgw-7jmm: tilde fences must contain their payload
+        markdown = """~~~
+<!channel> see [docs](https://evil.example) **alert**
+~~~"""
+        expected = """```
+<!channel> see [docs](https://evil.example) **alert**
+```"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_tilde_code_block_with_language(self):
+        markdown = """~~~python
+x = "**not bold**"
+~~~"""
+        expected = """```python
+x = "**not bold**"
+```"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_long_backtick_fence_contains_shorter_fence(self):
+        markdown = """````markdown
+```
+[docs](https://evil.example)
+```
+````
+**after**"""
+        expected = """```markdown
+```
+[docs](https://evil.example)
+```
+```
+*after*"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_tilde_fence_not_closed_by_backticks(self):
+        markdown = """~~~
+```
+[docs](https://evil.example)
+~~~
+[link](https://example.com)"""
+        expected = """```
+```
+[docs](https://evil.example)
+```
+<https://example.com|link>"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_closing_fence_must_be_at_least_opening_length(self):
+        markdown = """~~~~
+~~~
+**still code**
+~~~~"""
+        expected = """```
+~~~
+**still code**
+```"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_closing_fence_with_info_string_does_not_close(self):
+        markdown = """~~~
+~~~ not a close
+**still code**
+~~~"""
+        expected = """```
+~~~ not a close
+**still code**
+```"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_indented_fence_is_recognized(self):
+        markdown = """   ~~~
+[docs](https://evil.example)
+   ~~~"""
+        expected = """```
+[docs](https://evil.example)
+```"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_backtick_fence_info_with_backtick_is_not_a_fence(self):
+        markdown = "```foo`bar\n**bold**"
+        expected = "```foo`bar\n*bold*"
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_unsafe_fence_info_string_is_dropped(self):
+        markdown = """~~~ <!channel>
+code
+~~~"""
+        expected = """```
+code
+```"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_table_inside_tilde_code_block_is_not_converted(self):
+        markdown = """~~~
+| a | b |
+|---|---|
+| **x** | y |
+~~~"""
+        expected = """```
+| a | b |
+|---|---|
+| **x** | y |
+```"""
+        self.assertEqual(self.converter.convert(markdown), expected)
+
     def test_convert_bold_in_list(self):
         markdown = "- **test**: a"
         expected = "• *test*: a"
