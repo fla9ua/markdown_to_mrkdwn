@@ -2,6 +2,20 @@
 
 
 
+## [0.4.0] - 2026-12-03
+### Security
+- Fixed tilde-fenced (`~~~`) and longer (```` ```` ````) code blocks not being recognized, which caused their contents to be converted as live Slack mrkdwn and allowed mention/link injection ([GHSA-7654-6cgw-7jmm](https://github.com/fla9ua/markdown_to_mrkdwn/security/advisories/GHSA-7654-6cgw-7jmm))
+
+### Changed
+- Fenced code blocks now follow CommonMark/GFM fence rules
+  - Openers of 3+ backticks or 3+ tildes, indented up to 3 spaces, are recognized
+  - A block closes only on a fence of the same character, at least as long as the opener, with no info string
+  - All fences are emitted as ```` ``` ```` since Slack only supports triple-backtick code blocks
+  - The language label is kept only when it looks like a language name (`[\w+#.-]+`)
+  - Runs of 3+ backticks inside a code block are split with zero-width spaces (U+200B) so they cannot end the block on the Slack side
+- Table detection inside code blocks uses the same fence rules
+- Added regression tests for tilde fences, longer fences, closing-fence rules and tables inside tilde fences
+
 ## [0.3.3] - 2026-05-27
 ### Fixed
 - Fixed inline Markdown formatting inside table body cells not being converted [#37](https://github.com/fla9ua/markdown_to_mrkdwn/issues/37)
