@@ -276,6 +276,9 @@ class SlackMarkdownConverter:
     # or 3+ tildes. A backtick fence's info string may not contain backticks.
     _FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$")
     _FENCE_LANGUAGE_RE = re.compile(r"[\w+#.-]+")
+    # Slack ends a code block at any ```, so backtick runs inside a block are
+    # split with zero-width spaces to keep the block contained.
+    _BACKTICK_RUN_RE = re.compile(r"`{3,}")
 
     def _update_code_fence(
         self, open_fence: Optional[Tuple[str, int]], line: str
@@ -332,7 +335,7 @@ class SlackMarkdownConverter:
             return fence_line
 
         if self.in_code_block:
-            return line
+            return self._BACKTICK_RUN_RE.sub(lambda m: "\u200b".join(m.group(0)), line)
 
         line = re.sub(
             r"(?<!\*)\*\*\*([^*\n]+?)\*\*\*(?!\*)",

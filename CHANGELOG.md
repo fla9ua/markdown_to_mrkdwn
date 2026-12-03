@@ -12,6 +12,7 @@
   - A block closes only on a fence of the same character, at least as long as the opener, with no info string
   - All fences are emitted as ```` ``` ```` since Slack only supports triple-backtick code blocks
   - The language label is kept only when it looks like a language name (`[\w+#.-]+`)
+  - Runs of 3+ backticks inside a code block are split with zero-width spaces (U+200B) so they cannot end the block on the Slack side
 - Table detection inside code blocks uses the same fence rules
 - Added regression tests for tilde fences, longer fences, closing-fence rules and tables inside tilde fences
 

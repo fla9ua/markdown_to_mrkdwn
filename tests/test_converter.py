@@ -209,12 +209,14 @@ x = "**not bold**"
 ```
 ````
 **after**"""
-        expected = """```markdown
-```
-[docs](https://evil.example)
-```
-```
-*after*"""
+        expected = (
+            "```markdown\n"
+            "`\u200b`\u200b`\n"
+            "[docs](https://evil.example)\n"
+            "`\u200b`\u200b`\n"
+            "```\n"
+            "*after*"
+        )
         self.assertEqual(self.converter.convert(markdown), expected)
 
     def test_tilde_fence_not_closed_by_backticks(self):
@@ -223,11 +225,36 @@ x = "**not bold**"
 [docs](https://evil.example)
 ~~~
 [link](https://example.com)"""
-        expected = """```
+        expected = (
+            "```\n"
+            "`\u200b`\u200b`\n"
+            "[docs](https://evil.example)\n"
+            "```\n"
+            "<https://example.com|link>"
+        )
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_backticks_inside_code_block_cannot_close_slack_block(self):
+        # Slack closes a code block at any ```, so content must not contain one
+        markdown = """~~~
 ```
-[docs](https://evil.example)
-```
-<https://example.com|link>"""
+<!channel> x = "```"
+~~~"""
+        expected = (
+            "```\n"
+            "`\u200b`\u200b`\n"
+            "<!channel> x = \"`\u200b`\u200b`\"\n"
+            "```"
+        )
+        result = self.converter.convert(markdown)
+        self.assertEqual(result, expected)
+        self.assertEqual(result.count("```"), 2)
+
+    def test_backticks_inside_backtick_code_block_are_split(self):
+        markdown = """```
+s = "````"
+```"""
+        expected = "```\ns = \"`\u200b`\u200b`\u200b`\"\n```"
         self.assertEqual(self.converter.convert(markdown), expected)
 
     def test_closing_fence_must_be_at_least_opening_length(self):
