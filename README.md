@@ -188,4 +188,4 @@ Please make sure to update tests as appropriate.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License - see the [LICENSE](https://github.com/fla9ua/markdown_to_mrkdwn/blob/main/LICENSE) file for details.
