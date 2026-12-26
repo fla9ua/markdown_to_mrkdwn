@@ -10,13 +10,8 @@ on:
       - "README.md"
       - ".github/workflows/**"
   pull_request:
+    # No paths filter: the tests are required checks, so a skipped run would block the PR
     branches: [ main, develop ]
-    paths:
-      - "markdown_to_mrkdwn/**"
-      - "tests/**"
-      - "docs_src/**"
-      - "README.md"
-      - ".github/workflows/**"
   workflow_dispatch:
 
 jobs:
