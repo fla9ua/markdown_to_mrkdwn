@@ -335,6 +335,14 @@ code
         expected = "• ☐ Unchecked task\n• ☑ Checked task\n• ☑ Also checked task"
         self.assertEqual(self.converter.convert(markdown), expected)
         
+    def test_task_list_with_alternative_markers(self):
+        markdown = "* [x] Review [draft](https://example.com)\n  + [ ] **Publish**\n+ [X] Archive"
+        expected = "• ☑ Review <https://example.com|draft>\n  • ☐ *Publish*\n• ☑ Archive"
+        self.assertEqual(self.converter.convert(markdown), expected)
+
+    def test_plus_list_marker_requires_space(self):
+        self.assertEqual(self.converter.convert("+ item\n+1"), "• item\n+1")
+
     def test_convert_table(self):
         markdown = """| Header 1 | Header 2 | Header 3 |
 | --- | --- | --- |
