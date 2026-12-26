@@ -2,6 +2,14 @@
 
 
 
+## [0.4.1] - 2026-12-27
+### Fixed
+- Fixed task list items starting with `*` or `+` not being recognized, which broke links inside them [#42](https://github.com/fla9ua/markdown_to_mrkdwn/pull/42)
+
+### Changed
+- Unordered list items starting with `+` are now converted to `•`, like `-` and `*` [#42](https://github.com/fla9ua/markdown_to_mrkdwn/pull/42)
+- Added Python 3.14 and 3.15 to the CI test matrix
+
 ## [0.4.0] - 2026-12-03
 ### Security
 - Fixed tilde-fenced (`~~~`) and longer (```` ```` ````) code blocks not being recognized, which caused their contents to be converted as live Slack mrkdwn and allowed mention/link injection ([GHSA-7654-6cgw-7jmm](https://github.com/fla9ua/markdown_to_mrkdwn/security/advisories/GHSA-7654-6cgw-7jmm))
