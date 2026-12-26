@@ -2,6 +2,14 @@
 
 
 
+## [Unreleased]
+### Fixed
+- Fixed the regex plugin examples in the README, which had double-escaped patterns and did not match
+
+### Changed
+- `python_requires` is now `>=3.8`, matching the documented and tested minimum
+- Added supported Python versions and project links to the package metadata
+
 ## [0.4.1] - 2026-12-27
 ### Fixed
 - Fixed task list items starting with `*` or `+` not being recognized, which broke links inside them [#42](https://github.com/fla9ua/markdown_to_mrkdwn/pull/42)

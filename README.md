@@ -112,7 +112,7 @@ You can test the output in Slack Block Kit Builder:
 You can specify a custom encoding when initializing the converter:
 
 ```python
-converter = SlackMarkdownConverter()
+converter = SlackMarkdownConverter(encoding="utf-8")
 ```
 
 ### Plugin System
@@ -142,7 +142,7 @@ print(converter.convert("hello"))  # Output: HELLO
 # Add comma to thousands
 converter.register_regex_plugin(
     name="add_comma_to_thousands",
-    pattern=r"(?<=\\d)(?=(\\d{3})+(?!\\d))",
+    pattern=r"(?<=\d)(?=(\d{3})+(?!\d))",
     replacement=",",
     priority=10,
     timing="after"
@@ -152,7 +152,7 @@ print(converter.convert("1234567"))  # Output: 1,234,567
 # Mask email addresses
 converter.register_regex_plugin(
     name="mask_email",
-    pattern=r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\\.[a-zA-Z0-9-.]+",
+    pattern=r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+",
     replacement="[EMAIL]",
     priority=20,
     timing="after"
