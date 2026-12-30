@@ -3,9 +3,11 @@
 
 
 ## [Unreleased]
+
+## [0.4.2] - 2026-12-30
 ### Fixed
 - Fixed the regex plugin examples in the README, which had double-escaped patterns and did not match
-- Fixed Markdown inside inline code being converted, e.g. `` `__init__.py` `` became `` `*init*.py` ``
+- Fixed Markdown inside inline code being converted, e.g. `` `__init__.py` `` became `` `*init*.py` `` [#46](https://github.com/fla9ua/markdown_to_mrkdwn/pull/46)
 
 ### Changed
 - `python_requires` is now `>=3.8`, matching the documented and tested minimum
