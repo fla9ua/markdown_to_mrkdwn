@@ -36,6 +36,38 @@ class TestSlackMarkdownConverter(unittest.TestCase):
     def test_convert_inline_code(self):
         self.assertEqual(self.converter.convert("`code`"), "`code`")
 
+    def test_inline_code_contents_are_not_converted(self):
+        for code in (
+            "`__init__.py`",
+            "`**kwargs**`",
+            "`a*b*c`",
+            "`***x***`",
+            "`~~x~~`",
+            "`[text](url)`",
+            "`![alt](url)`",
+            "``a ` __b__``",
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(self.converter.convert(code), code)
+                self.assertEqual(self.converter.convert(f"- {code}"), f"• {code}")
+                self.assertEqual(
+                    self.converter.convert(f"| h |\n|---|\n| {code} |"), f"*h*\n{code}"
+                )
+
+    def test_formatting_around_inline_code(self):
+        cases = {
+            "**bold** `__a__` *italic* `*b*`": "*bold* `__a__` _italic_ `*b*`",
+            "**`__a__`**": "*`__a__`*",
+            "***`__a__`***": "*_`__a__`_*",
+            "# `__a__`": "*`__a__`*",
+            "[`__a__`](https://example.com)": "<https://example.com|`__a__`>",
+            # an unclosed backtick is not inline code
+            "`a __b__": "`a *b*",
+        }
+        for markdown, expected in cases.items():
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
+
     def test_convert_unordered_list(self):
         self.assertEqual(self.converter.convert("- item"), "• item")
         self.assertEqual(self.converter.convert("* item"), "• item")
