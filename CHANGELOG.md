@@ -5,6 +5,7 @@
 ## [Unreleased]
 ### Fixed
 - Fixed the regex plugin examples in the README, which had double-escaped patterns and did not match
+- Fixed Markdown inside inline code being converted, e.g. `` `__init__.py` `` became `` `*init*.py` ``
 
 ### Changed
 - `python_requires` is now `>=3.8`, matching the documented and tested minimum

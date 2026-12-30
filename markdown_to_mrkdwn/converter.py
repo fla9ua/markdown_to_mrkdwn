@@ -247,6 +247,33 @@ class SlackMarkdownConverter:
 
         return table_pattern.sub(convert_table, markdown)
 
+    # Inline code: a run of backticks closed by a run of the same length.
+    _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
+    _CODE_SPAN_PLACEHOLDER_RE = re.compile(r"\x00(\d+)\x00")
+
+    def _protect_code_spans(self, text: str) -> Tuple[str, List[str]]:
+        """
+        Replace inline code with placeholders so its contents are not converted.
+
+        Args:
+            text (str): A single line or table cell of Markdown text.
+
+        Returns:
+            The text with placeholders, and the code spans they stand for.
+        """
+        spans: List[str] = []
+
+        def protect(match):
+            spans.append(match.group(0))
+            return f"\x00{len(spans) - 1}\x00"
+
+        # NUL marks the placeholders and is not valid in Markdown text
+        return self._CODE_SPAN_RE.sub(protect, text.replace("\x00", "")), spans
+
+    def _restore_code_spans(self, text: str, spans: List[str]) -> str:
+        """Put the code spans taken out by _protect_code_spans back."""
+        return self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], text)
+
     def _convert_table_cell(self, text: str) -> str:
         """
         Convert inline Markdown formatting supported inside table cells.
@@ -254,6 +281,8 @@ class SlackMarkdownConverter:
         Tables are extracted before normal line conversion, so body cells need
         their own inline formatting pass to match non-table text behavior.
         """
+        text, code_spans = self._protect_code_spans(text)
+
         text = re.sub(
             r"(?<!\*)\*\*\*([^*\n]+?)\*\*\*(?!\*)",
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
@@ -270,7 +299,7 @@ class SlackMarkdownConverter:
             flags=re.MULTILINE,
         )
 
-        return text
+        return self._restore_code_spans(text, code_spans)
 
     # CommonMark/GFM fenced code block: 0-3 spaces of indentation, then 3+ backticks
     # or 3+ tildes. A backtick fence's info string may not contain backticks.
@@ -337,6 +366,8 @@ class SlackMarkdownConverter:
         if self.in_code_block:
             return self._BACKTICK_RUN_RE.sub(lambda m: "\u200b".join(m.group(0)), line)
 
+        line, code_spans = self._protect_code_spans(line)
+
         line = re.sub(
             r"(?<!\*)\*\*\*([^*\n]+?)\*\*\*(?!\*)",
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
@@ -353,7 +384,7 @@ class SlackMarkdownConverter:
             flags=re.MULTILINE,
         )
 
-        return line.rstrip()
+        return self._restore_code_spans(line, code_spans).rstrip()
 
     def register_regex_plugin(self, name: str, pattern: str, replacement: str, priority: int = 50, timing: str = "after") -> None:
         """
