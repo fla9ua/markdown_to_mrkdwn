@@ -38,7 +38,7 @@ class _FenceTracker:
             The normalised line if it is a fence delimiter, otherwise None.
         """
         if self.fence and self.quote:
-            quote = re.match(r"(?:[ \t]*>){%d}[ \t]?" % self.quote, line)
+            quote = self.match_quote(line)
             if not quote:
                 self.fence = None  # The block ends with its quote
         else:
@@ -81,6 +81,10 @@ class _FenceTracker:
         info = match.group("info").split(maxsplit=1)
         language = info[0] if info and self._LANGUAGE_RE.fullmatch(info[0]) else ""
         return f"{line[: match.start('fence')]}```{language}"
+
+    def match_quote(self, line: str) -> Optional["re.Match[str]"]:
+        """Match the > markers of a line in the current blockquote."""
+        return re.match(r"(?:[ \t]*>){%d}[ \t]?" % self.quote, line)
 
     def _update_list(self, in_list: int, line: str) -> int:
         """Return the list state after a line outside code blocks."""
@@ -143,7 +147,7 @@ class SlackMarkdownConverter:
             (re.compile(r"^(\s*)[-*+] (.+)", re.MULTILINE), r"\1• \2"),  # Unordered list
             (re.compile(r"^(\s*)(\d+)\. (.+)", re.MULTILINE), r"\1\2. \3"),  # Ordered list
             (re.compile(r"!\[.*?\]\((.+?)\)", re.MULTILINE), r"<\1>"),  # Images to URL
-            (self._ITALIC_RE, r"_\1_"),  # Italic
+            (self._ITALIC_RE, "\x02_\\1_\x03"),  # Italic
             (re.compile(r"^###### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H6 as bold
             (re.compile(r"^##### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H5 as bold
             (re.compile(r"^#### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H4 as bold
@@ -151,23 +155,23 @@ class SlackMarkdownConverter:
             (re.compile(r"^## (.+?)\s*$", re.MULTILINE), self._convert_heading),  # H2 as bold
             (re.compile(r"^# (.+?)\s*$", re.MULTILINE), self._convert_heading),  # H1 as bold
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
-            (self._BOLD_RE, r"*\1*"),  # Bold
-            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
+            (self._BOLD_RE, "\x02*\\1*\x03"),  # Bold
+            (self._UNDERLINE_BOLD_RE, "\x02*\\1*\x03"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"^> (.+)", re.MULTILINE), r"> \1"),  # Blockquote
-            (re.compile(r"^(---|\*\*\*|___)$", re.MULTILINE), r"──────────"),  # Horizontal line
-            (re.compile(r"~~(.+?)~~", re.MULTILINE), r"~\1~"),  # Strikethrough
+            (re.compile(r"^\x02?(---|\*\*\*|___)\x03?$", re.MULTILINE), r"──────────"),  # Horizontal line
+            (re.compile(r"~~(.+?)~~", re.MULTILINE), "\x02~\\1~\x03"),  # Strikethrough
         ]
         self.inline_patterns: List[Tuple[re.Pattern, str]] = [
             (re.compile(r"!\[.*?\]\((.+?)\)", re.MULTILINE), r"<\1>"),  # Images to URL
-            (self._ITALIC_RE, r"_\1_"),  # Italic
+            (self._ITALIC_RE, "\x02_\\1_\x03"),  # Italic
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
-            (self._BOLD_RE, r"*\1*"),  # Bold
-            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
+            (self._BOLD_RE, "\x02*\\1*\x03"),  # Bold
+            (self._UNDERLINE_BOLD_RE, "\x02*\\1*\x03"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
-            (re.compile(r"~~(.+?)~~", re.MULTILINE), r"~\1~"),  # Strikethrough
+            (re.compile(r"~~(.+?)~~", re.MULTILINE), "\x02~\\1~\x03"),  # Strikethrough
         ]
         # Placeholders for triple emphasis
         self.triple_start = "%%BOLDITALIC_START%%"
@@ -180,7 +184,7 @@ class SlackMarkdownConverter:
         """
         text = re.sub(
             re.escape(self.triple_start) + r"(.*?)" + re.escape(self.triple_end),
-            r"_\1_",
+            "\x02_\\1_\x03",
             match.group(1),
         )
 
@@ -409,11 +413,11 @@ class SlackMarkdownConverter:
         spans: List[str] = []
 
         def protect(match):
-            spans.append(match.group(0))
+            spans.append(f"\x02{match.group(0)}\x03")
             return f"\x00{len(spans) - 1}\x00"
 
-        # NUL marks the placeholders and is not valid in Markdown text
-        return self._CODE_SPAN_RE.sub(protect, text.replace("\x00", "")), spans
+        # NUL marks the placeholders, \x02 and \x03 the edges of formatted text
+        return self._CODE_SPAN_RE.sub(protect, re.sub("[\x00\x02\x03]", "", text)), spans
 
     # URL of a link or image, with one level of balanced parentheses, and an
     # optional title. Slack links have no title, so it is dropped.
@@ -457,6 +461,11 @@ class SlackMarkdownConverter:
                 url, unclosed = url[: -len(tail)], 0
             else:
                 tail = ""
+            # Slack would take a closing marker as part of a bare URL
+            if tail or text[end : end + 1] in ("*", "~"):
+                label_end = text.find("](", end)
+                if label_end < 0 or "[" in text[end:label_end]:  # not in a link label
+                    url = f"<{url}>"
             spans.append(url)
             return f"\x00{len(spans) - 1}\x00{tail}"
 
@@ -464,7 +473,17 @@ class SlackMarkdownConverter:
 
     def _restore_code_spans(self, text: str, spans: List[str]) -> str:
         """Put the code spans and link URLs taken out above back."""
-        return self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], text)
+        text = self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], text)
+        text = self._TIGHT_START_RE.sub("\u200b", text)
+        text = self._TIGHT_END_RE.sub("\u200b", text)
+        return re.sub("[\x02\x03]", "", text)
+
+    # Slack shows the markers as plain text if a letter, a digit or certain
+    # punctuation touches them on the outside, as is usual in Japanese. A
+    # zero-width space in between makes the formatting work.
+    _TIGHT_CHAR = r"[^\W_]|[\u3001-\u30ff\uff00-\uffef]"
+    _TIGHT_START_RE = re.compile(rf"(?<=[')\]}}\x03]|{_TIGHT_CHAR})\x02")
+    _TIGHT_END_RE = re.compile(rf"\x03(?=[(&]|{_TIGHT_CHAR})")
 
     def _convert_table_cell(self, text: str) -> str:
         """
@@ -487,7 +506,7 @@ class SlackMarkdownConverter:
 
         text = re.sub(
             re.escape(self.triple_start) + r"(.*?)" + re.escape(self.triple_end),
-            r"*_\1_*",
+            "\x02*_\\1_*\x03",
             text,
             flags=re.MULTILINE,
         )
@@ -510,6 +529,19 @@ class SlackMarkdownConverter:
         """
         if self._fence_tracker.fence != self.code_fence:
             self._fence_tracker = _FenceTracker(self.code_fence)
+        if self.code_fence and self._fence_tracker.quote:
+            quote = self._fence_tracker.match_quote(line)
+            if not quote:  # Close the block, which ends with its quote
+                self.code_fence = None
+                return "```\n" + self._convert_line(line)
+            # Slack only wants the > before the opening fence and would show others
+            fence_line = self._fence_tracker.update(line)
+            self.code_fence = self._fence_tracker.fence
+            self.in_code_block = self.code_fence is not None
+            if fence_line is not None:
+                return "```"
+            line = line[quote.end():]
+            return self._BACKTICK_RUN_RE.sub(lambda m: "\u200b".join(m.group(0)), line)
         fence_line = self._fence_tracker.update(line)
         self.code_fence = self._fence_tracker.fence
         self.in_code_block = self.code_fence is not None
@@ -542,7 +574,7 @@ class SlackMarkdownConverter:
 
         line = re.sub(
             re.escape(self.triple_start) + r"(.*?)" + re.escape(self.triple_end),
-            r"*_\1_*",
+            "\x02*_\\1_*\x03",
             line,
             flags=re.MULTILINE,
         )
