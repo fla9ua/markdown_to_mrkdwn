@@ -3,8 +3,19 @@
 
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-31
 ### Fixed
-- Fixed asterisks next to spaces being converted as emphasis, e.g. `2 * 3 * 4` became `2 _ 3 _ 4` and `x ** 2 + y ** 2` became `x * 2 + y * 2`
+- Fixed asterisks next to spaces being converted as emphasis, e.g. `2 * 3 * 4` became `2 _ 3 _ 4` and `x ** 2 + y ** 2` became `x * 2 + y * 2` [#51](https://github.com/fla9ua/markdown_to_mrkdwn/pull/51)
+- Fixed the contents of code blocks inside list items and blockquotes being converted, and text after a block that starts on the list marker line not being converted [#58](https://github.com/fla9ua/markdown_to_mrkdwn/pull/58)
+- Fixed doubled asterisks in headings with bold text, e.g. `## **Title**` became `**Title**` [#59](https://github.com/fla9ua/markdown_to_mrkdwn/pull/59)
+- Fixed `__` inside words being converted to bold, e.g. `a__b__c` became `a*b*c` [#60](https://github.com/fla9ua/markdown_to_mrkdwn/pull/60)
+- Fixed URLs written without link syntax being changed, e.g. `https://example.com/__init__.py` became `https://example.com/*init*.py` [#61](https://github.com/fla9ua/markdown_to_mrkdwn/pull/61)
+- Fixed escaped pipes (`\|`) splitting table cells [#62](https://github.com/fla9ua/markdown_to_mrkdwn/pull/62)
+
+### Changed
+- Bold and italic text with a space just inside the asterisks, e.g. `**Note: **text`, is no longer converted, as in CommonMark [#51](https://github.com/fla9ua/markdown_to_mrkdwn/pull/51)
+- An unclosed code block inside a list item now runs to the end of the text, like one outside a list [#58](https://github.com/fla9ua/markdown_to_mrkdwn/pull/58)
 
 ## [0.4.3] - 2026-12-31
 ### Fixed
