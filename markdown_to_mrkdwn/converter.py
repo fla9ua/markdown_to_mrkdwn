@@ -1,6 +1,226 @@
+import copy
+import itertools
 import re
 import logging
-from typing import List, Tuple, Dict, Callable, Any, Optional
+from typing import List, Tuple, Dict, Callable, Any, Iterable, Iterator, Optional
+
+
+class _FenceTracker:
+    """
+    Tracks fenced code blocks line by line, including blocks inside list items
+    and blockquotes.
+
+    Attributes:
+        fence: (char, length) of the open fence, or None outside code blocks.
+    """
+
+    _MARKER = r"(?:[-*+]|\d{1,9}[.)])"
+    # CommonMark/GFM fenced code block: 3+ backticks or 3+ tildes, here also after
+    # list markers. A backtick fence's info string may not contain backticks.
+    _OPEN_RE = re.compile(
+        r"^(?P<prefix>[ \t]*(?P<markers>(?:" + _MARKER + r"[ \t]+)*))"
+        r"(?P<fence>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$"
+    )
+    _BARE_RE = re.compile(r"^([ \t]*)(`{3,}|~{3,})\s*$")
+    _LANGUAGE_RE = re.compile(r"[\w+#.-]+")
+    _ITEM_RE = re.compile(r" *" + _MARKER + r"(?P<space> +|$)")
+    _QUOTE_RE = re.compile(r"^(?:[ \t]*(?P<markers>(?:" + _MARKER + r"[ \t]+)*)>)+[ \t]?")
+    # Lines that end a list item even without a blank line before them
+    _BLOCK_START_RE = re.compile(r"#{1,6}(?:\s|$)|[>|]|%%TABLE_PLACEHOLDER_")
+
+    def __init__(self, fence: Optional[Tuple[str, int]] = None):
+        self.fence = fence
+        self._items: List[int] = []  # content columns of the open list items
+        self._after_blank = False
+        # Open block in a list item: content column of the item (None for other
+        # blocks), column of the fence, whether an indented line was seen, and
+        # whether a closing fence is known to follow
+        self._item: Optional[int] = None
+        self._fence_column = 0
+        self._indented = False
+        self._closes = False
+        # Blockquote of the previous line
+        self._quote: Optional["_FenceTracker"] = None
+        self._quote_depth = 0
+
+    def update(self, line: str, following: Iterable[str] = ()) -> Optional[str]:
+        """
+        Process the next line.
+
+        Slack only understands triple-backtick code blocks, so every recognised
+        opening or closing fence (backticks or tildes, any length) is normalised
+        to ```.
+
+        Args:
+            line: The line to process.
+            following: The lines after it, read only if a code line in a list
+                item is not indented enough to belong to the item.
+
+        Returns:
+            The line with its fence normalised if it is a fence delimiter,
+            otherwise None.
+        """
+        if self.fence is not None:
+            if self._quote is not None:
+                content = self._strip_quote(line)
+                if content is not None:
+                    return self._update_quote(line, content, following)
+                self.fence = None  # The block ends with its quote
+            else:
+                inside, fence_line = self._update_block(line, following)
+                if inside:
+                    return fence_line
+
+        if not line.strip():
+            self._after_blank = True
+            self._quote = None
+            return None
+
+        column = self._column(line)
+        match = self._OPEN_RE.match(line)
+        self._update_items(line, column, match is not None)
+        in_item = bool(self._items) and self._items[0] <= column
+
+        quote = self._QUOTE_RE.match(line)
+        if quote and (column < 4 or in_item):
+            depth = quote.group(0).count(">")
+            if self._quote is None or depth != self._quote_depth or quote.group("markers"):
+                self._quote = _FenceTracker()
+                self._quote_depth = depth
+            return self._update_quote(line, line[quote.end():], following)
+        self._quote = None
+
+        if not match:
+            return None
+        # Other fences indented by 4 or more spaces are indented code
+        if column >= 4 and not in_item and not match.group("markers"):
+            return None
+
+        prefix, fence = match.group("prefix"), match.group("fence")
+        self.fence = (fence[0], len(fence))
+        self._item = None
+        if column >= 4 or match.group("markers"):
+            self._item = self._items[-1]
+            self._fence_column = len(prefix.expandtabs(4))
+            self._indented = self._closes = False
+        info = match.group("info").strip().split(maxsplit=1)
+        language = info[0] if info else ""
+        if not self._LANGUAGE_RE.fullmatch(language):
+            language = ""
+        return f"{prefix}```{language}"
+
+    def contains_table(self, line: str, following: Iterable[str]) -> bool:
+        """Check whether a table starting at the next line is inside the open block."""
+        # Tables are not indented or quoted, so they are outside any blockquote
+        if self.fence is None or self._quote is not None:
+            return False
+        return copy.copy(self)._update_block(line, following)[0]
+
+    @staticmethod
+    def _column(line: str) -> int:
+        """Return the indentation of a line in columns."""
+        return len(line[: len(line) - len(line.lstrip(" \t"))].expandtabs(4))
+
+    def _update_items(self, line: str, column: int, is_fence: bool) -> None:
+        """Update the open list items for a non-blank line outside code blocks."""
+        after_blank, self._after_blank = self._after_blank, False
+        text = "".join(line.split())
+        is_rule = len(text) >= 3 and text[0] in "-*_" and text == text[0] * len(text)
+        expanded = line.expandtabs(4).rstrip()
+        match = None if is_rule else self._ITEM_RE.match(expanded)
+
+        # Other text right below an item continues its paragraph
+        if (match or after_blank or is_rule or is_fence
+                or self._BLOCK_START_RE.match(line.lstrip())):
+            while self._items and self._items[-1] > column:
+                self._items.pop()
+        while match:
+            space = len(match.group("space"))
+            self._items.append(match.end() if 1 <= space <= 4 else match.end() - space + 1)
+            match = self._ITEM_RE.match(expanded, match.end()) if space else None
+
+    def _update_block(self, line: str, following: Iterable[str]) -> Tuple[bool, Optional[str]]:
+        """Return whether a line belongs to the open block, and its fence line if any."""
+        assert self.fence is not None
+        char, length = self.fence
+        if self._item is None:
+            # A closing fence uses the same character, is at least as long as the
+            # opening fence, and has no info string.
+            match = re.match(r"^( {0,3})" + re.escape(char) + "{" + str(length) + r",}[ \t]*$", line)
+            if match:
+                self.fence = None
+                return True, f"{match.group(1)}```"
+            return True, None
+
+        if not line.strip():
+            self._after_blank = True
+            return True, None
+        after_blank, self._after_blank = self._after_blank, False
+        column = self._column(line)
+        dedented = column < self._item and not self._closes
+        if self._is_closing(line) and not (dedented and after_blank and self._indented):
+            self.fence = None
+            return True, f"{line[: len(line) - len(line.lstrip())]}```"
+        if not dedented:
+            self._indented = True
+            return True, None
+
+        # CommonMark ends the block here. Code pasted without its indentation is
+        # common though, so go on if the closing fence of the block follows.
+        next_item = self._indented and self._ITEM_RE.match(line.expandtabs(4))
+        if not next_item and self._closes_later(line, following):
+            self._closes = True
+            return True, None
+        self.fence = None
+        self._after_blank = after_blank
+        return False, None
+
+    def _is_closing(self, line: str) -> bool:
+        """Check for the closing fence of the open block in a list item."""
+        assert self.fence is not None
+        match = self._BARE_RE.match(line)
+        return bool(
+            match
+            and match.group(2)[0] == self.fence[0]
+            and len(match.group(2)) >= self.fence[1]
+            and self._column(line) <= self._fence_column + 3
+        )
+
+    def _closes_later(self, line: str, following: Iterable[str]) -> bool:
+        """Check whether the next fence closes the open block in a list item."""
+        assert self.fence is not None and self._item is not None
+        char, length = self.fence
+        for text in itertools.chain([line], following):
+            if char * length not in text:
+                continue
+            if self._is_closing(text):
+                # Below indented code, a fence outside the item starts a new block
+                return self._column(text) >= self._item or not self._indented
+            match = self._OPEN_RE.match(text)
+            if match and match.group("info").strip() and match.group("fence")[0] == char:
+                return False
+        return False
+
+    def _strip_quote(self, line: str) -> Optional[str]:
+        """Return the contents of a line of the current blockquote, or None after it."""
+        match = re.match(r"(?:[ \t]*>){" + str(self._quote_depth) + r"}[ \t]?", line)
+        return line[match.end():] if match else None
+
+    def _quote_lines(self, following: Iterable[str]) -> Iterator[str]:
+        for line in following:
+            content = self._strip_quote(line)
+            if content is None:
+                return
+            yield content
+
+    def _update_quote(self, line: str, content: str, following: Iterable[str]) -> Optional[str]:
+        """Process a line of the current blockquote."""
+        assert self._quote is not None
+        fence_line = self._quote.update(content, self._quote_lines(following))
+        self.fence = self._quote.fence
+        if fence_line is None:
+            return None
+        return line[: len(line) - len(content)] + fence_line
 
 
 class SlackMarkdownConverter:
@@ -34,6 +254,7 @@ class SlackMarkdownConverter:
         self.encoding = encoding
         self.in_code_block = False
         self.code_fence: Optional[Tuple[str, int]] = None  # (fence char, fence length) of the open block
+        self._fence_tracker = _FenceTracker()
         self.table_replacements = {}
         self.plugins: Dict[str, Dict[str, Any]] = {}  # Dictionary to store plugins
         self.plugin_order: List[str] = []  # Plugin execution order
@@ -148,6 +369,7 @@ class SlackMarkdownConverter:
             markdown = markdown.strip()
             self.in_code_block = False
             self.code_fence = None
+            self._fence_tracker = _FenceTracker()
 
             self.table_replacements = {}
 
@@ -168,10 +390,11 @@ class SlackMarkdownConverter:
             after_line_plugins = [name for name in self.plugin_order
                                  if self.plugins[name]["scope"] == "line" and self.plugins[name].get("timing", "after") == "after"]
             
-            for line in lines:
+            for index, line in enumerate(lines):
+                following = self._lines_from(lines, index + 1)
                 # Skip conversion for table placeholders
                 if line.startswith("%%TABLE_PLACEHOLDER_") and line.endswith("%%"):
-                    converted_lines.append(line)
+                    converted_lines.append(self._convert_line(line, following))
                     continue
                 
                 # Apply before line scope plugins
@@ -179,7 +402,7 @@ class SlackMarkdownConverter:
                     line = self.plugins[plugin_name]["func"](line)
                 
                 # Apply standard line conversion
-                line = self._convert_line(line)
+                line = self._convert_line(line, following)
                 
                 # Apply after line scope plugins
                 for plugin_name in after_line_plugins:
@@ -219,18 +442,23 @@ class SlackMarkdownConverter:
             r"^\|(.+)\|\s*$\n^\|[-:| ]+\|\s*$(\n^\|.+\|\s*$)*", re.MULTILINE
         )
 
+        # Follow code blocks up to each table in turn
+        lines = markdown.split("\n")
+        tracker = _FenceTracker()
+        index = position = 0
+
         def convert_table(match):
+            nonlocal index, position
             original_table = match.group(0)
-            match_start = match.start()
-            
-            # Check if this table is inside a code block
-            text_before = markdown[:match_start]
-            open_fence = None
-            for line in text_before.split('\n'):
-                open_fence, _ = self._update_code_fence(open_fence, line)
-            
+
+            while position < match.start():
+                tracker.update(lines[index], self._lines_from(lines, index + 1))
+                position += len(lines[index]) + 1
+                index += 1
+
             # If inside code block, return original table unchanged
-            if open_fence is not None:
+            # (a table row may also be what ends a block in a list item)
+            if tracker.contains_table(lines[index], self._lines_from(lines, index + 1)):
                 return original_table
 
             table_lines = original_table.strip().split("\n")
@@ -330,67 +558,43 @@ class SlackMarkdownConverter:
 
         return self._restore_code_spans(text, code_spans)
 
-    # CommonMark/GFM fenced code block: 0-3 spaces of indentation, then 3+ backticks
-    # or 3+ tildes. A backtick fence's info string may not contain backticks.
-    _FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$")
-    _FENCE_LANGUAGE_RE = re.compile(r"[\w+#.-]+")
     # Slack ends a code block at any ```, so backtick runs inside a block are
     # split with zero-width spaces to keep the block contained.
     _BACKTICK_RUN_RE = re.compile(r"`{3,}")
 
-    def _update_code_fence(
-        self, open_fence: Optional[Tuple[str, int]], line: str
-    ) -> Tuple[Optional[Tuple[str, int]], Optional[str]]:
-        """
-        Track fenced code block state for a single line.
+    @staticmethod
+    def _lines_from(lines: List[str], start: int) -> Iterator[str]:
+        """Iterate over the lines from an index on without copying them."""
+        return (lines[i] for i in range(start, len(lines)))
 
-        Slack only understands triple-backtick code blocks, so every recognised
-        opening or closing fence (backticks or tildes, any length) is normalised
-        to ```.
-
-        Args:
-            open_fence: (char, length) of the currently open fence, or None.
-            line: The line to inspect.
-
-        Returns:
-            The new fence state, and the Slack fence line to emit if ``line`` is
-            a fence delimiter (otherwise None).
-        """
-        if open_fence is None:
-            match = self._FENCE_OPEN_RE.match(line)
-            if not match:
-                return None, None
-            fence = match.group("fence")
-            info = match.group("info").strip().split(maxsplit=1)
-            language = info[0] if info else ""
-            if not self._FENCE_LANGUAGE_RE.fullmatch(language):
-                language = ""
-            return (fence[0], len(fence)), f"```{language}"
-
-        char, length = open_fence
-        # A closing fence uses the same character, is at least as long as the
-        # opening fence, and has no info string.
-        if re.match(r"^ {0,3}" + re.escape(char) + "{" + str(length) + r",}[ \t]*$", line):
-            return None, "```"
-        return open_fence, None
-
-    def _convert_line(self, line: str) -> str:
+    def _convert_line(self, line: str, following: Iterable[str] = ()) -> str:
         """
         Convert a single line of Markdown.
 
         Args:
             line (str): A single line of Markdown text.
+            following (Iterable[str]): The lines after it, if known.
 
         Returns:
             str: The converted line in Slack's mrkdwn format.
         """
+        if self._fence_tracker.fence != self.code_fence:
+            self._fence_tracker = _FenceTracker(self.code_fence)
+        fence_line = self._fence_tracker.update(line, following)
+        self.code_fence = self._fence_tracker.fence
+        self.in_code_block = self.code_fence is not None
         if line.startswith("%%TABLE_PLACEHOLDER_") and line.endswith("%%"):
             return line
 
-        self.code_fence, fence_line = self._update_code_fence(self.code_fence, line)
-        self.in_code_block = self.code_fence is not None
         if fence_line is not None:
-            return fence_line
+            prefix, _, language = fence_line.partition("```")
+            if prefix.strip():
+                # Convert the list markers before the fence
+                for pattern, replacement in self.patterns:
+                    prefix = pattern.sub(replacement, prefix + "x")[:-1]
+            elif len(prefix.expandtabs(4)) < 4:
+                prefix = ""
+            return f"{prefix}```{language}"
 
         if self.in_code_block:
             return self._BACKTICK_RUN_RE.sub(lambda m: "\u200b".join(m.group(0)), line)
