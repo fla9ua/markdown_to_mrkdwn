@@ -3,6 +3,8 @@
 
 
 ## [Unreleased]
+### Fixed
+- Fixed links and images whose URL contains parentheses or Markdown characters, or is followed by a title, e.g. `[Foo](https://example.com/Foo_(bar))` became `<https://example.com/Foo_(bar|Foo>)`
 
 ## [0.4.2] - 2026-12-30
 ### Fixed

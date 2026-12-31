@@ -33,6 +33,42 @@ class TestSlackMarkdownConverter(unittest.TestCase):
             "<http://example.com|link>",
         )
 
+    def test_link_urls_are_kept(self):
+        for url in (
+            "https://en.wikipedia.org/wiki/Foo_(bar)",
+            "https://example.com/(a)/b_(c)?d=(e)#f",
+            "https://example.com/src/__init__.py",
+            "https://example.com/*/a/*/b",
+            "https://example.com/a~~b~~c",
+        ):
+            with self.subTest(url=url):
+                link = f"[**a** (b)]({url})"
+                expected = f"<{url}|*a* (b)>"
+                self.assertEqual(self.converter.convert(link), expected)
+                self.assertEqual(
+                    self.converter.convert(f"- see ({link}), *or* (c)"),
+                    f"• see ({expected}), _or_ (c)",
+                )
+                self.assertEqual(
+                    self.converter.convert(f"| h |\n|---|\n| {link} |"), f"*h*\n{expected}"
+                )
+                self.assertEqual(self.converter.convert(f"![a]({url})"), f"<{url}>")
+
+    def test_link_titles_are_dropped(self):
+        for title in ('"A title"', "'A title'", '"A (title)"', '""'):
+            with self.subTest(title=title):
+                self.assertEqual(
+                    self.converter.convert(f"[a](https://example.com/b_(c) {title}) *d*"),
+                    "<https://example.com/b_(c)|a> _d_",
+                )
+                self.assertEqual(
+                    self.converter.convert(f"![a](https://example.com/b.png {title})"),
+                    "<https://example.com/b.png>",
+                )
+
+    def test_text_that_only_looks_like_a_link_end_is_kept(self):
+        self.assertEqual(self.converter.convert('a](b "c") [d](e)'), 'a](b "c") <e|d>')
+
     def test_convert_inline_code(self):
         self.assertEqual(self.converter.convert("`code`"), "`code`")
 
