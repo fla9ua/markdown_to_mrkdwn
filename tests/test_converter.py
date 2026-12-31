@@ -50,7 +50,7 @@ class TestSlackMarkdownConverter(unittest.TestCase):
             ("x__y__z __b__", "x__y__z *b*"),
             ("foo__ __bar__", "foo__ *bar*"),
             ("__a__b__", "*a__b*"),
-            ("__a __b__", "*a __b*"),
+            ("__a __b__", "__a *b*"),
             ("`a`__b__", "`a`*b*"),
             ("| h |\n|---|\n| a__b__c __d__ |", "*h*\na__b__c *d*"),
         ]

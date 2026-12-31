@@ -23,6 +23,12 @@ class SlackMarkdownConverter:
     _BOLD_RE = re.compile(
         r"(?<!\*)\*\*(?!\**\s)((?:(?!\s\*\*+[^\s*]).)+?)(?<!\s)(?<!\s\*)\*\*(?!\*)"
     )
+    # "__" with an ASCII letter or digit on its outer side is inside a word (only
+    # ASCII, so Japanese text keeps working). The text ends before a "__" that can
+    # only open, which also keeps the search linear.
+    _UNDERLINE_BOLD_RE = re.compile(
+        r"(?<![A-Za-z0-9_])__((?:(?!(?<![A-Za-z0-9_])__+[A-Za-z0-9]).)+?)__(?!_*[A-Za-z0-9])"
+    )
 
     def __init__(self, encoding="utf-8"):
         """
@@ -53,7 +59,7 @@ class SlackMarkdownConverter:
             (re.compile(r"^# (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H1 as bold
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, r"*\1*"),  # Bold
-            (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
+            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"^> (.+)", re.MULTILINE), r"> \1"),  # Blockquote
@@ -65,7 +71,7 @@ class SlackMarkdownConverter:
             (self._ITALIC_RE, r"_\1_"),  # Italic
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, r"*\1*"),  # Bold
-            (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
+            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"~~(.+?)~~", re.MULTILINE), r"~\1~"),  # Strikethrough
@@ -303,36 +309,6 @@ class SlackMarkdownConverter:
         """Put the code spans and link URLs taken out above back."""
         return self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], text)
 
-    # "__" with an ASCII letter or digit on its outer side is inside a word and
-    # neither opens nor closes bold. Only ASCII, so Japanese text keeps working.
-    # The first branch runs to the end of the line if nothing closes the bold,
-    # which keeps the search linear.
-    _UNDERSCORE_BOLD_RE = re.compile(
-        r"(?<![A-Za-z0-9_])__(.+?)(?:(__)(?!_*[A-Za-z0-9])|$)|(?<=[A-Za-z0-9])_{2,}"
-    )
-
-    def _protect_intraword_underscores(self, text: str, spans: List[str]) -> str:
-        """Replace "__" that cannot mark bold with placeholders, adding to ``spans``."""
-
-        def hold(part):
-            spans.append(part)
-            return f"\x00{len(spans) - 1}\x00"
-
-        def protect(match):
-            content = match.group(1)
-            if content is None:  # "__" after a letter or digit that closes nothing
-                return hold(match.group(0))
-            if match.group(2):
-                return "__" + re.sub("__+", lambda m: hold(m.group(0)), content) + "__"
-            # Nothing closes the bold, so keep the "__" inside words as they are
-            return re.sub(
-                r"(?<=[A-Za-z0-9])__+|__+(?=[A-Za-z0-9])",
-                lambda m: hold(m.group(0)),
-                match.group(0),
-            )
-
-        return self._UNDERSCORE_BOLD_RE.sub(protect, text)
-
     def _convert_table_cell(self, text: str) -> str:
         """
         Convert inline Markdown formatting supported inside table cells.
@@ -347,8 +323,6 @@ class SlackMarkdownConverter:
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
             text,
         )
-
-        text = self._protect_intraword_underscores(text, code_spans)
 
         for pattern, replacement in self.inline_patterns:
             text = pattern.sub(replacement, text)
@@ -434,8 +408,6 @@ class SlackMarkdownConverter:
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
             line,
         )
-
-        line = self._protect_intraword_underscores(line, code_spans)
 
         for pattern, replacement in self.patterns:
             line = pattern.sub(replacement, line)
