@@ -24,6 +24,40 @@ class TestSlackMarkdownConverter(unittest.TestCase):
         self.assertEqual(self.converter.convert("**bold text**"), "*bold text*")
         self.assertEqual(self.converter.convert("__bold text__"), "*bold text*")
 
+    def test_double_underscores_inside_words_are_kept(self):
+        kept = [
+            "a__b__c",
+            "a__b__",
+            "__a__b",
+            "x__y__z",
+            "foo_bar__baz__",
+            "a___b___c",
+            "__a___b",
+            "1__2__3",
+            "x__ and __y",
+            "`a`b__c__d",
+        ]
+        for markdown in kept:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), markdown)
+
+    def test_double_underscore_bold_next_to_non_ascii_or_punctuation(self):
+        cases = [
+            ("__bold__", "*bold*"),
+            ("(__bold__)", "(*bold*)"),
+            ("これは__重要__です", "これは*重要*です"),
+            ("__init__", "*init*"),
+            ("x__y__z __b__", "x__y__z *b*"),
+            ("foo__ __bar__", "foo__ *bar*"),
+            ("__a__b__", "*a__b*"),
+            ("__a __b__", "*a __b*"),
+            ("`a`__b__", "`a`*b*"),
+            ("| h |\n|---|\n| a__b__c __d__ |", "*h*\na__b__c *d*"),
+        ]
+        for markdown, expected in cases:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
+
     def test_convert_italic(self):
         self.assertEqual(self.converter.convert("*italic text*"), "_italic text_")
 
