@@ -270,8 +270,27 @@ class SlackMarkdownConverter:
         # NUL marks the placeholders and is not valid in Markdown text
         return self._CODE_SPAN_RE.sub(protect, text.replace("\x00", "")), spans
 
+    # URL of a link or image, with one level of balanced parentheses, and an
+    # optional title. Slack links have no title, so it is dropped.
+    _LINK_URL_RE = re.compile(
+        r"(?<=\]\()((?:[^()\s\x00]|\([^()\s\x00]*\))+)"
+        r"(?:\s+(?:\"[^\"]*\"|'[^']*'))?(?=\))"
+    )
+
+    def _protect_link_urls(self, text: str, spans: List[str]) -> str:
+        """Replace link URLs with placeholders too, adding them to ``spans``."""
+        label_start = text.find("[")
+
+        def protect(match):
+            if not 0 <= label_start < match.start():
+                return match.group(0)
+            spans.append(match.group(1))
+            return f"\x00{len(spans) - 1}\x00"
+
+        return self._LINK_URL_RE.sub(protect, text)
+
     def _restore_code_spans(self, text: str, spans: List[str]) -> str:
-        """Put the code spans taken out by _protect_code_spans back."""
+        """Put the code spans and link URLs taken out above back."""
         return self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], text)
 
     def _convert_table_cell(self, text: str) -> str:
@@ -282,6 +301,7 @@ class SlackMarkdownConverter:
         their own inline formatting pass to match non-table text behavior.
         """
         text, code_spans = self._protect_code_spans(text)
+        text = self._protect_link_urls(text, code_spans)
 
         text = re.sub(
             r"(?<!\*)\*\*\*([^*\n]+?)\*\*\*(?!\*)",
@@ -367,6 +387,7 @@ class SlackMarkdownConverter:
             return self._BACKTICK_RUN_RE.sub(lambda m: "\u200b".join(m.group(0)), line)
 
         line, code_spans = self._protect_code_spans(line)
+        line = self._protect_link_urls(line, code_spans)
 
         line = re.sub(
             r"(?<!\*)\*\*\*([^*\n]+?)\*\*\*(?!\*)",
