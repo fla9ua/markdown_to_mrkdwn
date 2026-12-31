@@ -420,6 +420,34 @@ class SlackMarkdownConverter:
 
         return self._LINK_URL_RE.sub(protect, text)
 
+    # A URL written as text: whole inside angle brackets. Otherwise it ends before
+    # "**", "~~" and trailing punctuation or emphasis markers, and may contain one
+    # level of balanced parentheses. Trailing "_" are captured separately.
+    _URL_CHAR = r"(?:(?!\*\*|~~)[!#-'*-;=?-Z\\^_a-{}~])"
+    _BARE_URL_RE = re.compile(
+        r"(?<=<)https?://[^\s<>|\x00]+(?=[>|])"
+        rf"|https?://(?:{_URL_CHAR}|\({_URL_CHAR}*\))+(?<![.,:;!?'*_~])(_*)",
+        re.IGNORECASE,
+    )
+
+    def _protect_bare_urls(self, text: str, spans: List[str]) -> str:
+        """Replace bare URLs with placeholders too, adding them to ``spans``."""
+        unclosed, end = 0, 0  # whether a "__" before the URL is still open
+
+        def protect(match):
+            nonlocal unclosed, end
+            url, tail = match.group(0), match.group(1) or ""
+            unclosed = (unclosed + text.count("__", end, match.start())) % 2
+            end = match.end()
+            if unclosed and len(tail) > 1:  # "__" closing bold, not part of the URL
+                url, unclosed = url[: -len(tail)], 0
+            else:
+                tail = ""
+            spans.append(url)
+            return f"\x00{len(spans) - 1}\x00{tail}"
+
+        return self._BARE_URL_RE.sub(protect, text)
+
     def _restore_code_spans(self, text: str, spans: List[str]) -> str:
         """Put the code spans and link URLs taken out above back."""
         return self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], text)
@@ -433,6 +461,7 @@ class SlackMarkdownConverter:
         """
         text, code_spans = self._protect_code_spans(text)
         text = self._protect_link_urls(text, code_spans)
+        text = self._protect_bare_urls(text, code_spans)
 
         text = self._BOLD_ITALIC_RE.sub(
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
@@ -487,6 +516,7 @@ class SlackMarkdownConverter:
 
         line, code_spans = self._protect_code_spans(line)
         line = self._protect_link_urls(line, code_spans)
+        line = self._protect_bare_urls(line, code_spans)
 
         line = self._BOLD_ITALIC_RE.sub(
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",

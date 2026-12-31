@@ -150,6 +150,58 @@ class TestSlackMarkdownConverter(unittest.TestCase):
     def test_text_that_only_looks_like_a_link_end_is_kept(self):
         self.assertEqual(self.converter.convert('a](b "c") [d](e)'), 'a](b "c") <e|d>')
 
+    def test_bare_urls_are_kept(self):
+        unchanged = [
+            "https://example.com/__init__.py",
+            "<https://example.com/__x__>",
+            "<https://example.com/__x__|label>",
+            "see HTTP://example.com/*a*/b.",
+            "https://en.wikipedia.org/wiki/A_(__b__)",
+            "(https://example.com/__a__)",
+            "https://example.com/__a__を参照",
+            "https://e.com/__a__ https://e.com/__b__ https://e.com/__c__",
+            "https://e.com/__a__ and __",
+            "| h |\n|---|\n| https://example.com/__a__ |",
+        ]
+        for markdown in unchanged[:-1]:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), markdown)
+        self.assertEqual(
+            self.converter.convert(unchanged[-1]), "*h*\nhttps://example.com/__a__"
+        )
+
+    def test_formatting_around_bare_urls(self):
+        url = "https://example.com/a"
+        cases = [
+            ("**{}**", "*{}*"),
+            ("*{}*", "_{}_"),
+            ("***{}***", "*_{}_*"),
+            ("~~{}~~", "~{}~"),
+            ("__{}__", "*{}*"),
+            ("~~**{}**~~", "~*{}*~"),
+            ("**see {}**.", "*see {}*."),
+            ("**{}**です", "*{}*です"),
+            ("(**{}**)", "(*{}*)"),
+            ("**{0}** **{0}**", "*{0}* *{0}*"),
+            ("**a** {}/__b__", "*a* {}/__b__"),
+            ("**{}**(note)", "*{}*(note)"),
+            ("~~{}~~-old", "~{}~-old"),
+            ("**{0}**/**{0}**", "*{0}*/*{0}*"),
+            ("[{0}]({0})", "<{0}|{0}>"),
+            ("[**{0}**]({0})", "<{0}|*{0}*>"),
+        ]
+        for markdown, expected in cases:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(
+                    self.converter.convert(markdown.format(url)), expected.format(url)
+                )
+
+    def test_link_whose_text_is_a_url_with_underscores(self):
+        url = "https://example.com/__x__"
+        self.assertEqual(
+            self.converter.convert(f"[{url}]({url})"), f"<{url}|{url}>"
+        )
+
     def test_convert_inline_code(self):
         self.assertEqual(self.converter.convert("`code`"), "`code`")
 
