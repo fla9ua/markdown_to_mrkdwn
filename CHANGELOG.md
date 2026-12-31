@@ -3,6 +3,8 @@
 
 
 ## [Unreleased]
+### Fixed
+- Fixed asterisks next to spaces being converted as emphasis, e.g. `2 * 3 * 4` became `2 _ 3 _ 4` and `x ** 2 + y ** 2` became `x * 2 + y * 2`
 
 ## [0.4.3] - 2026-12-31
 ### Fixed
