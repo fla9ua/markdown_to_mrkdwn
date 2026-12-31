@@ -299,6 +299,81 @@ class SlackMarkdownConverter:
 
         return self._LINK_URL_RE.sub(protect, text)
 
+    # A URL written as text. It ends at non-ASCII text, "<", ">", "|" (Slack's
+    # <url|label>), a quote, a backtick or the "](" of a link.
+    _URL_SCHEME_RE = re.compile(r"(?i:https?)://")
+    _BARE_URL_RE = re.compile(r"(?i:https?)://(?:(?!\]\()[!#-;=?-_a-{}~])+")
+    # Inside "**" or "~~", which URLs hardly contain, those markers end the URL
+    _BARE_URL_IN_EMPHASIS_RE = re.compile(
+        r"(?i:https?)://(?:(?!\]\(|\*\*|~~)[!#-;=?-_a-{}~])+"
+    )
+    _EMPHASIS_RUN_RE = re.compile(r"\*+|_+|~+")
+
+    def _protect_bare_urls(self, text: str, spans: List[str]) -> str:
+        """
+        Replace bare URLs with placeholders too, adding them to ``spans``.
+
+        Punctuation, unmatched brackets and markers that close emphasis opened
+        before the URL are left outside it.
+        """
+        opened = {"*": 0, "_": 0, "~": 0}  # emphasis markers not closed yet
+        position = 0  # end of the text already scanned for markers
+
+        def scan(end):
+            for run in self._EMPHASIS_RUN_RE.finditer(text, position, end):
+                char, start, stop = run.group(0)[0], run.start(), run.end()
+                size = stop - start
+                if opened[char] and start and not text[start - 1].isspace():
+                    opened[char] -= min(size, opened[char])
+                elif stop < len(text) and not text[stop].isspace():
+                    # As in "a__b", "_" after a letter or digit opens nothing
+                    if char != "_" or not start or not text[start - 1].isalnum():
+                        opened[char] += size
+
+        parts: List[str] = []
+        copied = 0  # end of the text already in parts
+        for scheme in self._URL_SCHEME_RE.finditer(text):
+            start = scheme.start()
+            if start < position:
+                continue
+            scan(start)
+            position = start
+            angled = text[start - 1 : start] == "<"
+            in_emphasis = not angled and max(opened["*"], opened["~"]) >= 2
+            pattern = self._BARE_URL_IN_EMPHASIS_RE if in_emphasis else self._BARE_URL_RE
+            match = pattern.match(text, start)
+            if not match:
+                continue
+            url, position = match.group(0), match.end()
+            end = len(url)
+            if not (angled and text[position : position + 1] in (">", "|")):
+                unmatched = {
+                    ")": url.count(")") - url.count("("),
+                    "]": url.count("]") - url.count("["),
+                }
+                while end:
+                    char = url[end - 1]
+                    if char in ".,:;!?'":
+                        end -= 1
+                    elif unmatched.get(char, 0) > 0:
+                        unmatched[char] -= 1
+                        end -= 1
+                    elif opened.get(char, 0) >= (1 if char == "*" else 2):
+                        first = end
+                        while url[first - 1] == char:
+                            first -= 1
+                        closing = min(end - first, opened[char])
+                        opened[char] -= closing
+                        end -= closing
+                    else:
+                        break
+            spans.append(url[:end])
+            parts.append(f"{text[copied:start]}\x00{len(spans) - 1}\x00{url[end:]}")
+            copied = position
+
+        parts.append(text[copied:])
+        return "".join(parts)
+
     def _restore_code_spans(self, text: str, spans: List[str]) -> str:
         """Put the code spans and link URLs taken out above back."""
         return self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], text)
@@ -312,6 +387,7 @@ class SlackMarkdownConverter:
         """
         text, code_spans = self._protect_code_spans(text)
         text = self._protect_link_urls(text, code_spans)
+        text = self._protect_bare_urls(text, code_spans)
 
         text = self._BOLD_ITALIC_RE.sub(
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
@@ -397,6 +473,7 @@ class SlackMarkdownConverter:
 
         line, code_spans = self._protect_code_spans(line)
         line = self._protect_link_urls(line, code_spans)
+        line = self._protect_bare_urls(line, code_spans)
 
         line = self._BOLD_ITALIC_RE.sub(
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
