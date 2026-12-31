@@ -56,7 +56,7 @@ class TestSlackMarkdownConverter(unittest.TestCase):
             "__a___b",
             "1__2__3",
             "x__ and __y",
-            "`a`b__c__d",
+            "`a` b__c__d",
         ]
         for markdown in kept:
             with self.subTest(markdown=markdown):
@@ -66,13 +66,13 @@ class TestSlackMarkdownConverter(unittest.TestCase):
         cases = [
             ("__bold__", "*bold*"),
             ("(__bold__)", "(*bold*)"),
-            ("これは__重要__です", "これは*重要*です"),
+            ("これは__重要__です", "これは\u200b*重要*\u200bです"),
             ("__init__", "*init*"),
             ("x__y__z __b__", "x__y__z *b*"),
             ("foo__ __bar__", "foo__ *bar*"),
             ("__a__b__", "*a__b*"),
             ("__a __b__", "__a *b*"),
-            ("`a`__b__", "`a`*b*"),
+            ("`a`__b__", "`a`\u200b*b*"),
             ("| h |\n|---|\n| a__b__c __d__ |", "*h*\na__b__c *d*"),
         ]
         for markdown, expected in cases:
@@ -173,20 +173,21 @@ class TestSlackMarkdownConverter(unittest.TestCase):
     def test_formatting_around_bare_urls(self):
         url = "https://example.com/a"
         cases = [
-            ("**{}**", "*{}*"),
-            ("*{}*", "_{}_"),
-            ("***{}***", "*_{}_*"),
-            ("~~{}~~", "~{}~"),
-            ("__{}__", "*{}*"),
-            ("~~**{}**~~", "~*{}*~"),
-            ("**see {}**.", "*see {}*."),
-            ("**{}**です", "*{}*です"),
-            ("(**{}**)", "(*{}*)"),
-            ("**{0}** **{0}**", "*{0}* *{0}*"),
+            ("**{}**", "*<{}>*"),
+            ("*{}*", "_<{}>_"),
+            ("***{}***", "*_<{}>_*"),
+            ("~~{}~~", "~<{}>~"),
+            ("__{}__", "*<{}>*"),
+            ("~~**{}**~~", "~*<{}>*~"),
+            ("**see {}**.", "*see <{}>*."),
+            ("[see **{0}** x]({0})", "<{0}|see *{0}* x>"),
+            ("**{}**です", "*<{}>*\u200bです"),
+            ("(**{}**)", "(*<{}>*)"),
+            ("**{0}** **{0}**", "*<{0}>* *<{0}>*"),
             ("**a** {}/__b__", "*a* {}/__b__"),
-            ("**{}**(note)", "*{}*(note)"),
-            ("~~{}~~-old", "~{}~-old"),
-            ("**{0}**/**{0}**", "*{0}*/*{0}*"),
+            ("**{}**(note)", "*<{}>*\u200b(note)"),
+            ("~~{}~~-old", "~<{}>~-old"),
+            ("**{0}**/**{0}**", "*<{0}>*/*<{0}>*"),
             ("[{0}]({0})", "<{0}|{0}>"),
             ("[**{0}**]({0})", "<{0}|*{0}*>"),
         ]
@@ -195,6 +196,30 @@ class TestSlackMarkdownConverter(unittest.TestCase):
                 self.assertEqual(
                     self.converter.convert(markdown.format(url)), expected.format(url)
                 )
+
+    def test_formatting_next_to_text_is_separated(self):
+        """Slack ignores markers that touch a letter, a digit or CJK punctuation"""
+        z = "\u200b"
+        cases = {
+            "これは**重要**です。": f"これは{z}*重要*{z}です。",
+            "「**重要**」、*斜体*、~~取消~~。": f"「{z}*重要*{z}」、{z}_斜体_{z}、{z}~取消~{z}。",
+            "値は`x`です": f"値は{z}`x`{z}です",
+            "これは***両方***です": f"これは{z}*_両方_*{z}です",
+            "**これは*重要*です**": f"*これは{z}_重要_{z}です*",
+            "**un**able": f"*un*{z}able",
+            "**a**`b`**c**": f"*a*{z}`b`{z}*c*",
+            "# これは*重要*です": f"*これは{z}_重要_{z}です*",
+            "| h |\n|---|\n| 値は**重要**です |": f"*h*\n値は{z}*重要*{z}です",
+            # nothing to separate
+            "(**a**), **b**: `c`. **重要** です": "(*a*), *b*: `c`. *重要* です",
+            "**重要**\n`x`": "*重要*\n`x`",
+            "**「重要」**": "*「重要」*",
+            "**`x`** \x02 \x03": "*`x`*",
+            "*****": "──────────",
+        }
+        for markdown, expected in cases.items():
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
 
     def test_link_whose_text_is_a_url_with_underscores(self):
         url = "https://example.com/__x__"
@@ -800,16 +825,16 @@ _italic_ | <https://example.com|link>
         self.assertEqual(self.converter.convert("- アイテム1\n  1. サブアイテム1.1\n  2. サブアイテム1.2\n- アイテム2\n    - サブアイテム2.1\n        1. サブサブアイテム2.1.1"), "• アイテム1\n  1. サブアイテム1.1\n  2. サブアイテム1.2\n• アイテム2\n    • サブアイテム2.1\n        1. サブサブアイテム2.1.1")
 
     def test_list_item_with_bold_and_italic(self):
-        self.assertEqual(self.converter.convert("- *太字*で_イタリック_なアイテム\n- **太字**と*イタリック*"), "• _太字_で_イタリック_なアイテム\n• *太字*と_イタリック_")
+        self.assertEqual(self.converter.convert("- *太字*で_イタリック_なアイテム\n- **太字**と*イタリック*"), "• _太字_\u200bで_イタリック_なアイテム\n• *太字*\u200bと\u200b_イタリック_")
 
     def test_list_item_with_link(self):
         self.assertEqual(self.converter.convert("- [Google](https://google.com)へのリンク"), "• <https://google.com|Google>へのリンク")
 
     def test_list_item_with_inline_code(self):
-        self.assertEqual(self.converter.convert("- `code`を含むアイテム"), "• `code`を含むアイテム")
+        self.assertEqual(self.converter.convert("- `code`を含むアイテム"), "• `code`\u200bを含むアイテム")
 
     def test_list_item_with_combined_formatting(self):
-        self.assertEqual(self.converter.convert("- ***太字***で[`リンク`](https://example.com)も含む_イタリック_なアイテム"), "• *_太字_*で<https://example.com|`リンク`>も含む_イタリック_なアイテム")
+        self.assertEqual(self.converter.convert("- ***太字***で[`リンク`](https://example.com)も含む_イタリック_なアイテム"), "• *_太字_*\u200bで<https://example.com|`リンク`>も含む_イタリック_なアイテム")
 
     def test_ordered_list(self):
         self.assertEqual(self.converter.convert("1. First item\n2. Second item\n   1. Sub first\n   2. Sub second\n3. Third item"), "1. First item\n2. Second item\n   1. Sub first\n   2. Sub second\n3. Third item")
@@ -943,21 +968,21 @@ _italic_ | <https://example.com|link>
 
     def test_code_block_in_blockquote_is_not_converted(self):
         markdown = "> ~~~~js\n> __x__ [a](b)\n>\n> > *y*\n> ~~~~\n> **q**\n\nafter **b**"
-        expected = "> ```js\n> __x__ [a](b)\n>\n> > *y*\n> ```\n> *q*\n\nafter *b*"
+        expected = "> ```js\n__x__ [a](b)\n\n> *y*\n```\n> *q*\n\nafter *b*"
         self.assertEqual(self.converter.convert(markdown), expected)
         # Lists in blockquotes and blockquotes in lists
         self.assertEqual(
             self.converter.convert("> - ```\n>   __x__\n>   ```\n> **b**"),
-            "> - ```\n>   __x__\n>   ```\n> *b*",
+            "> - ```\n  __x__\n```\n> *b*",
         )
         self.assertEqual(
             self.converter.convert("- > ```\n  > __x__\n  > ```\n- **b**"),
-            "• > ```\n  > __x__\n  > ```\n• *b*",
+            "• > ```\n__x__\n```\n• *b*",
         )
 
     def test_unclosed_code_block_in_blockquote_ends_with_the_quote(self):
         self.assertEqual(
-            self.converter.convert("> ```\n> __x__\nafter **b**"), "> ```\n> __x__\nafter *b*"
+            self.converter.convert("> ```\n> __x__\nafter **b**"), "> ```\n__x__\n```\nafter *b*"
         )
 
     def test_code_block_in_list_item_ends_only_at_its_closing_fence(self):
@@ -988,7 +1013,7 @@ _italic_ | <https://example.com|link>
             f"• a\n    ```\n    {split}\n    <!here>\n    ```",
         )
         self.assertEqual(
-            self.converter.convert("> ~~~\n> ```\n> ~~~"), f"> ```\n> {split}\n> ```"
+            self.converter.convert("> ~~~\n> ```\n> ~~~"), f"> ```\n{split}\n```"
         )
 
     def test_indented_fence_outside_list_is_not_a_code_block(self):
@@ -1019,7 +1044,7 @@ _italic_ | <https://example.com|link>
         markdown = "**bold**"
         # Expected: before -> standard conversion -> after
         # [B]**bold** -> [B]*bold* -> [B]*bold*[A]
-        expected = "[B]*bold*[A]"
+        expected = "[B]\u200b*bold*[A]"
         self.assertEqual(converter.convert(markdown), expected)
 
         # Also check priority order for timing
@@ -1035,7 +1060,7 @@ _italic_ | <https://example.com|link>
         markdown = "**bold**"
         # before1->before2->standard conversion->after1->after2
         # [2][1]*bold*[a][b]
-        expected = "[2][1]*bold*[a][b]"
+        expected = "[2][1]\u200b*bold*[a][b]"
         self.assertEqual(converter.convert(markdown), expected)
 
     def test_register_regex_plugin(self):
