@@ -3,6 +3,98 @@ import logging
 from typing import List, Tuple, Dict, Callable, Any, Optional
 
 
+class _FenceTracker:
+    """Tracks fenced code blocks line by line, also in list items and blockquotes."""
+
+    _MARKERS = r"(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)"
+    _ITEM_RE = re.compile(r"[ \t]*" + _MARKERS)
+    # Unindented lines that end a list without a blank line before them
+    _LIST_END_RE = re.compile(r"[#>|`~%]|([-*_])[ \t]*(?:\1[ \t]*){2,}$")
+    _QUOTE_RE = re.compile(r"(?:[ \t]*" + _MARKERS + r"*>)+[ \t]?")
+    # CommonMark/GFM fenced code block: 3+ backticks or 3+ tildes. A backtick
+    # fence's info string may not contain backticks.
+    _OPEN_RE = re.compile(
+        r"(?P<prefix>[ \t]*" + _MARKERS + r"*)(?P<fence>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$"
+    )
+    _CLOSE_RE = re.compile(r"([ \t]*)(`{3,}|~{3,})[ \t]*(\r?)$")
+    _LANGUAGE_RE = re.compile(r"[\w+#.-]+")
+
+    def __init__(self, fence: Optional[Tuple[str, int]] = None):
+        self.fence = fence  # (char, length) of the open fence
+        self.max_indent = 3  # Indentation allowed for its closing fence
+        self.quote = 0  # Number of > before the current line
+        # 0: outside lists, 1: in a list, 2: in a list, after a blank line
+        self.in_list = 0
+        self.in_quoted_list = 0
+
+    def update(self, line: str) -> Optional[str]:
+        """
+        Process the next line.
+
+        Slack only understands triple-backtick code blocks, so every opening or
+        closing fence is normalised to ```.
+
+        Returns:
+            The normalised line if it is a fence delimiter, otherwise None.
+        """
+        if self.fence and self.quote:
+            quote = re.match(r"(?:[ \t]*>){%d}[ \t]?" % self.quote, line)
+            if not quote:
+                self.fence = None  # The block ends with its quote
+        else:
+            quote = None
+        if self.fence:
+            # A closing fence uses the same character, is at least as long as the
+            # opening fence, and has no info string.
+            match = self._CLOSE_RE.match(line, quote.end() if quote else 0)
+            if (
+                not match
+                or not match.group(2).startswith(self.fence[0] * self.fence[1])
+                or len(match.group(1).expandtabs(4)) > self.max_indent
+                # Only nested blocks can be closed by a line that ends with \r
+                or (match.group(3) and not self.quote and self.max_indent == 3)
+            ):
+                return None
+            self.fence = None
+            return line[: match.start(2)] + "```"
+
+        in_list = self.in_list = self._update_list(self.in_list, line)
+        quote = self._QUOTE_RE.match(line)
+        if quote and (in_list or line.expandtabs(4)[:4].strip()):
+            if not self.quote or quote.group().strip(" \t>"):
+                self.in_quoted_list = 0
+            self.quote = quote.group().count(">")
+            in_list = self.in_quoted_list = self._update_list(self.in_quoted_list, line[quote.end():])
+        else:
+            quote, self.quote = None, 0
+
+        match = self._OPEN_RE.match(line, quote.end() if quote else 0)
+        if not match:
+            return None
+        indent = len(match.group("prefix").expandtabs(4))
+        nested = indent >= 4 or bool(match.group("prefix").strip())
+        # Outside lists, 4 or more spaces make an indented code block
+        if nested and not in_list:
+            return None
+        self.fence = (match.group("fence")[0], len(match.group("fence")))
+        self.max_indent = indent + 3 if nested else 3
+        info = match.group("info").split(maxsplit=1)
+        language = info[0] if info and self._LANGUAGE_RE.fullmatch(info[0]) else ""
+        return f"{line[: match.start('fence')]}```{language}"
+
+    def _update_list(self, in_list: int, line: str) -> int:
+        """Return the list state after a line outside code blocks."""
+        if not line.strip():
+            return 2 if in_list else 0
+        ends_list = self._LIST_END_RE.match(line)
+        if self._ITEM_RE.match(line) and not ends_list:
+            return 1
+        # Unindented text right below an item still belongs to it
+        if line[0] not in " \t" and (in_list == 2 or ends_list):
+            return 0
+        return min(in_list, 1)
+
+
 class SlackMarkdownConverter:
     """
     A converter class to transform Markdown text into Slack's mrkdwn format.
@@ -23,6 +115,12 @@ class SlackMarkdownConverter:
     _BOLD_RE = re.compile(
         r"(?<!\*)\*\*(?!\**\s)((?:(?!\s\*\*+[^\s*]).)+?)(?<!\s)(?<!\s\*)\*\*(?!\*)"
     )
+    # "__" with an ASCII letter or digit on its outer side is inside a word (only
+    # ASCII, so Japanese text keeps working). The text ends before a "__" that can
+    # only open, which also keeps the search linear.
+    _UNDERLINE_BOLD_RE = re.compile(
+        r"(?<![A-Za-z0-9_])__((?:(?!(?<![A-Za-z0-9_])__+[A-Za-z0-9]).)+?)__(?!_*[A-Za-z0-9])"
+    )
 
     def __init__(self, encoding="utf-8"):
         """
@@ -34,6 +132,7 @@ class SlackMarkdownConverter:
         self.encoding = encoding
         self.in_code_block = False
         self.code_fence: Optional[Tuple[str, int]] = None  # (fence char, fence length) of the open block
+        self._fence_tracker = _FenceTracker()
         self.table_replacements = {}
         self.plugins: Dict[str, Dict[str, Any]] = {}  # Dictionary to store plugins
         self.plugin_order: List[str] = []  # Plugin execution order
@@ -45,15 +144,15 @@ class SlackMarkdownConverter:
             (re.compile(r"^(\s*)(\d+)\. (.+)", re.MULTILINE), r"\1\2. \3"),  # Ordered list
             (re.compile(r"!\[.*?\]\((.+?)\)", re.MULTILINE), r"<\1>"),  # Images to URL
             (self._ITALIC_RE, r"_\1_"),  # Italic
-            (re.compile(r"^###### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H6 as bold
-            (re.compile(r"^##### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H5 as bold
-            (re.compile(r"^#### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H4 as bold
-            (re.compile(r"^### (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H3 as bold
-            (re.compile(r"^## (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H2 as bold
-            (re.compile(r"^# (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H1 as bold
+            (re.compile(r"^###### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H6 as bold
+            (re.compile(r"^##### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H5 as bold
+            (re.compile(r"^#### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H4 as bold
+            (re.compile(r"^### (.+?)\s*$", re.MULTILINE), self._convert_heading),  # H3 as bold
+            (re.compile(r"^## (.+?)\s*$", re.MULTILINE), self._convert_heading),  # H2 as bold
+            (re.compile(r"^# (.+?)\s*$", re.MULTILINE), self._convert_heading),  # H1 as bold
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, r"*\1*"),  # Bold
-            (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
+            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"^> (.+)", re.MULTILINE), r"> \1"),  # Blockquote
@@ -65,7 +164,7 @@ class SlackMarkdownConverter:
             (self._ITALIC_RE, r"_\1_"),  # Italic
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, r"*\1*"),  # Bold
-            (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
+            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"~~(.+?)~~", re.MULTILINE), r"~\1~"),  # Strikethrough
@@ -73,6 +172,25 @@ class SlackMarkdownConverter:
         # Placeholders for triple emphasis
         self.triple_start = "%%BOLDITALIC_START%%"
         self.triple_end = "%%BOLDITALIC_END%%"
+
+    def _convert_heading(self, match) -> str:
+        """
+        Wrap a heading in bold, dropping the bold markers inside it: the whole
+        heading is bold already, and Slack does not nest bold.
+        """
+        text = re.sub(
+            re.escape(self.triple_start) + r"(.*?)" + re.escape(self.triple_end),
+            r"_\1_",
+            match.group(1),
+        )
+
+        def unbold(bold):
+            # A run like "******" or "______" is not bold text
+            return bold.group(1) if bold.group(1).strip("*_") else bold.group(0)
+
+        text = self._BOLD_RE.sub(unbold, text)
+        text = self._UNDERLINE_BOLD_RE.sub(unbold, text)
+        return f"*{text}*"
 
     def register_plugin(self, name: str, converter_func: Callable[[str], str], 
                        priority: int = 50, scope: str = "line", timing: str = "after") -> None:
@@ -148,6 +266,7 @@ class SlackMarkdownConverter:
             markdown = markdown.strip()
             self.in_code_block = False
             self.code_fence = None
+            self._fence_tracker = _FenceTracker()
 
             self.table_replacements = {}
 
@@ -171,7 +290,7 @@ class SlackMarkdownConverter:
             for line in lines:
                 # Skip conversion for table placeholders
                 if line.startswith("%%TABLE_PLACEHOLDER_") and line.endswith("%%"):
-                    converted_lines.append(line)
+                    converted_lines.append(self._convert_line(line))
                     continue
                 
                 # Apply before line scope plugins
@@ -219,18 +338,20 @@ class SlackMarkdownConverter:
             r"^\|(.+)\|\s*$\n^\|[-:| ]+\|\s*$(\n^\|.+\|\s*$)*", re.MULTILINE
         )
 
+        tracker = _FenceTracker()
+        position = 0
+
         def convert_table(match):
+            nonlocal position
             original_table = match.group(0)
-            match_start = match.start()
-            
-            # Check if this table is inside a code block
-            text_before = markdown[:match_start]
-            open_fence = None
-            for line in text_before.split('\n'):
-                open_fence, _ = self._update_code_fence(open_fence, line)
-            
+
+            # Follow code blocks from the previous table to this one
+            for line in markdown[position:match.start()].split("\n")[:-1]:
+                tracker.update(line)
+            position = match.start()
+
             # If inside code block, return original table unchanged
-            if open_fence is not None:
+            if tracker.fence and not tracker.quote:
                 return original_table
 
             table_lines = original_table.strip().split("\n")
@@ -359,49 +480,9 @@ class SlackMarkdownConverter:
 
         return self._restore_code_spans(text, code_spans)
 
-    # CommonMark/GFM fenced code block: 0-3 spaces of indentation, then 3+ backticks
-    # or 3+ tildes. A backtick fence's info string may not contain backticks.
-    _FENCE_OPEN_RE = re.compile(r"^ {0,3}(?P<fence>`{3,}(?=[^`]*$)|~{3,})(?P<info>.*)$")
-    _FENCE_LANGUAGE_RE = re.compile(r"[\w+#.-]+")
     # Slack ends a code block at any ```, so backtick runs inside a block are
     # split with zero-width spaces to keep the block contained.
     _BACKTICK_RUN_RE = re.compile(r"`{3,}")
-
-    def _update_code_fence(
-        self, open_fence: Optional[Tuple[str, int]], line: str
-    ) -> Tuple[Optional[Tuple[str, int]], Optional[str]]:
-        """
-        Track fenced code block state for a single line.
-
-        Slack only understands triple-backtick code blocks, so every recognised
-        opening or closing fence (backticks or tildes, any length) is normalised
-        to ```.
-
-        Args:
-            open_fence: (char, length) of the currently open fence, or None.
-            line: The line to inspect.
-
-        Returns:
-            The new fence state, and the Slack fence line to emit if ``line`` is
-            a fence delimiter (otherwise None).
-        """
-        if open_fence is None:
-            match = self._FENCE_OPEN_RE.match(line)
-            if not match:
-                return None, None
-            fence = match.group("fence")
-            info = match.group("info").strip().split(maxsplit=1)
-            language = info[0] if info else ""
-            if not self._FENCE_LANGUAGE_RE.fullmatch(language):
-                language = ""
-            return (fence[0], len(fence)), f"```{language}"
-
-        char, length = open_fence
-        # A closing fence uses the same character, is at least as long as the
-        # opening fence, and has no info string.
-        if re.match(r"^ {0,3}" + re.escape(char) + "{" + str(length) + r",}[ \t]*$", line):
-            return None, "```"
-        return open_fence, None
 
     def _convert_line(self, line: str) -> str:
         """
@@ -413,13 +494,22 @@ class SlackMarkdownConverter:
         Returns:
             str: The converted line in Slack's mrkdwn format.
         """
+        if self._fence_tracker.fence != self.code_fence:
+            self._fence_tracker = _FenceTracker(self.code_fence)
+        fence_line = self._fence_tracker.update(line)
+        self.code_fence = self._fence_tracker.fence
+        self.in_code_block = self.code_fence is not None
         if line.startswith("%%TABLE_PLACEHOLDER_") and line.endswith("%%"):
             return line
 
-        self.code_fence, fence_line = self._update_code_fence(self.code_fence, line)
-        self.in_code_block = self.code_fence is not None
         if fence_line is not None:
-            return fence_line
+            prefix, fence, language = fence_line.partition("```")
+            if not prefix.strip():
+                # Fences indented by 0-3 spaces lose their indentation
+                return (prefix if len(prefix.expandtabs(4)) > 3 else "") + fence + language
+            for pattern, replacement in self.patterns:  # List markers
+                prefix = pattern.sub(replacement, prefix + "x")[:-1]
+            return prefix + fence + language
 
         if self.in_code_block:
             return self._BACKTICK_RUN_RE.sub(lambda m: "\u200b".join(m.group(0)), line)
