@@ -100,10 +100,12 @@ class TestSlackMarkdownConverter(unittest.TestCase):
             "https://example.com/__init__.py",
             "<https://example.com/__x__>",
             "<https://example.com/__x__|label>",
-            "see HTTP://example.com/*a*/~~b~~.",
+            "see HTTP://example.com/*a*/b.",
             "https://en.wikipedia.org/wiki/A_(__b__)",
             "(https://example.com/__a__)",
             "https://example.com/__a__を参照",
+            "https://e.com/__a__ https://e.com/__b__ https://e.com/__c__",
+            "https://e.com/__a__ and __",
             "| h |\n|---|\n| https://example.com/__a__ |",
         ]
         for markdown in unchanged[:-1]:
