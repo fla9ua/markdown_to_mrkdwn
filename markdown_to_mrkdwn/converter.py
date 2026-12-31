@@ -23,6 +23,7 @@ class SlackMarkdownConverter:
     _BOLD_RE = re.compile(
         r"(?<!\*)\*\*(?!\**\s)((?:(?!\s\*\*+[^\s*]).)+?)(?<!\s)(?<!\s\*)\*\*(?!\*)"
     )
+    _UNDERLINE_BOLD_RE = re.compile(r"__(.+?)__", re.MULTILINE)
 
     def __init__(self, encoding="utf-8"):
         """
@@ -45,15 +46,15 @@ class SlackMarkdownConverter:
             (re.compile(r"^(\s*)(\d+)\. (.+)", re.MULTILINE), r"\1\2. \3"),  # Ordered list
             (re.compile(r"!\[.*?\]\((.+?)\)", re.MULTILINE), r"<\1>"),  # Images to URL
             (self._ITALIC_RE, r"_\1_"),  # Italic
-            (re.compile(r"^###### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H6 as bold
-            (re.compile(r"^##### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H5 as bold
-            (re.compile(r"^#### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H4 as bold
-            (re.compile(r"^### (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H3 as bold
-            (re.compile(r"^## (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H2 as bold
-            (re.compile(r"^# (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H1 as bold
+            (re.compile(r"^###### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H6 as bold
+            (re.compile(r"^##### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H5 as bold
+            (re.compile(r"^#### (.+?)\s*$", re.MULTILINE), self._convert_heading), # H4 as bold
+            (re.compile(r"^### (.+?)\s*$", re.MULTILINE), self._convert_heading),  # H3 as bold
+            (re.compile(r"^## (.+?)\s*$", re.MULTILINE), self._convert_heading),  # H2 as bold
+            (re.compile(r"^# (.+?)\s*$", re.MULTILINE), self._convert_heading),  # H1 as bold
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, r"*\1*"),  # Bold
-            (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
+            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"^> (.+)", re.MULTILINE), r"> \1"),  # Blockquote
@@ -65,7 +66,7 @@ class SlackMarkdownConverter:
             (self._ITALIC_RE, r"_\1_"),  # Italic
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, r"*\1*"),  # Bold
-            (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
+            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"~~(.+?)~~", re.MULTILINE), r"~\1~"),  # Strikethrough
@@ -73,6 +74,25 @@ class SlackMarkdownConverter:
         # Placeholders for triple emphasis
         self.triple_start = "%%BOLDITALIC_START%%"
         self.triple_end = "%%BOLDITALIC_END%%"
+
+    def _convert_heading(self, match) -> str:
+        """
+        Wrap a heading in bold, dropping the bold markers inside it: the whole
+        heading is bold already, and Slack does not nest bold.
+        """
+        text = re.sub(
+            re.escape(self.triple_start) + r"(.*?)" + re.escape(self.triple_end),
+            r"_\1_",
+            match.group(1),
+        )
+
+        def unbold(bold):
+            # A run like "******" or "______" is not bold text
+            return bold.group(1) if bold.group(1).strip("*_") else bold.group(0)
+
+        text = self._BOLD_RE.sub(unbold, text)
+        text = self._UNDERLINE_BOLD_RE.sub(unbold, text)
+        return f"*{text}*"
 
     def register_plugin(self, name: str, converter_func: Callable[[str], str], 
                        priority: int = 50, scope: str = "line", timing: str = "after") -> None:
