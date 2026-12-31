@@ -27,6 +27,32 @@ class TestSlackMarkdownConverter(unittest.TestCase):
     def test_convert_italic(self):
         self.assertEqual(self.converter.convert("*italic text*"), "_italic text_")
 
+    def test_asterisks_next_to_spaces_are_kept(self):
+        cases = {
+            "2 * 3 * 4": "2 * 3 * 4",
+            "x ** 2 + y ** 2": "x ** 2 + y ** 2",
+            "*** a ***, **b**": "*** a ***, *b*",
+            "SELECT * FROM a; SELECT * FROM b": "SELECT * FROM a; SELECT * FROM b",
+            "*.py and *.js": "*.py and *.js",
+            "price* and fee*": "price* and fee*",
+            "**a ** b": "**a ** b",
+            # emphasis in the same text is still converted
+            "5 * 3 = 15, *it*, **b** and ***c***": "5 * 3 = 15, _it_, *b* and *_c_*",
+            "2 ** 3, *it*, **b** and ***c***": "2 ** 3, _it_, *b* and *_c_*",
+            "**a **b**": "**a *b*",
+            # and can have such asterisks inside
+            "*2 * 3* and **2 * 3 * 4**": "_2 * 3_ and *2 * 3 * 4*",
+            "**2 ** 3** and ***2 * 3***": "*2 ** 3* and *_2 * 3_*",
+        }
+        for markdown, expected in cases.items():
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
+                self.assertEqual(self.converter.convert(f"* {markdown}"), f"• {expected}")
+                self.assertEqual(self.converter.convert(f"> {markdown}"), f"> {expected}")
+                self.assertEqual(
+                    self.converter.convert(f"| h |\n|---|\n| {markdown} |"), f"*h*\n{expected}"
+                )
+
     def test_convert_links(self):
         self.assertEqual(
             self.converter.convert("[link](http://example.com)"),
@@ -248,7 +274,7 @@ console.log("Hello from JavaScript");
 ```
 
 *comment*
-0 _/12 _ _ _ certbot renew --quiet"""
+0 */12 * * * certbot renew --quiet"""
         self.assertEqual(self.converter.convert(markdown), expected)
 
     def test_tilde_code_block_is_not_converted(self):

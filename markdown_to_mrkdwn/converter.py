@@ -14,6 +14,16 @@ class SlackMarkdownConverter:
         plugin_order (List[str]): A list of plugin names in execution order.
     """
 
+    # As in CommonMark, * and ** only open emphasis before a non-space character
+    # and only close it after one, so "2 * 3 * 4" has no emphasis.
+    _EMPHASIS_TEXT = r"(?!\s)((?:[^*\n]|(?<=\s)\*(?=\s))+?)(?<!\s)"
+    _BOLD_ITALIC_RE = re.compile(r"(?<!\*)\*\*\*" + _EMPHASIS_TEXT + r"\*\*\*(?!\*)")
+    _ITALIC_RE = re.compile(r"(?<!\*)\*" + _EMPHASIS_TEXT + r"\*(?!\*)")
+    # Bold text ends before the next opening **, which also keeps the search linear.
+    _BOLD_RE = re.compile(
+        r"(?<!\*)\*\*(?!\**\s)((?:(?!\s\*\*+[^\s*]).)+?)(?<!\s)(?<!\s\*)\*\*(?!\*)"
+    )
+
     def __init__(self, encoding="utf-8"):
         """
         Initializes the SlackMarkdownConverter with a specified encoding.
@@ -34,7 +44,7 @@ class SlackMarkdownConverter:
             (re.compile(r"^(\s*)[-*+] (.+)", re.MULTILINE), r"\1• \2"),  # Unordered list
             (re.compile(r"^(\s*)(\d+)\. (.+)", re.MULTILINE), r"\1\2. \3"),  # Ordered list
             (re.compile(r"!\[.*?\]\((.+?)\)", re.MULTILINE), r"<\1>"),  # Images to URL
-            (re.compile(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", re.MULTILINE), r"_\1_"),  # Italic
+            (self._ITALIC_RE, r"_\1_"),  # Italic
             (re.compile(r"^###### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H6 as bold
             (re.compile(r"^##### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H5 as bold
             (re.compile(r"^#### (.+?)\s*$", re.MULTILINE), r"*\1*"), # H4 as bold
@@ -42,7 +52,7 @@ class SlackMarkdownConverter:
             (re.compile(r"^## (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H2 as bold
             (re.compile(r"^# (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H1 as bold
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
-            (re.compile(r"(?<!\*)\*\*(.+?)\*\*(?!\*)", re.MULTILINE), r"*\1*"),  # Bold
+            (self._BOLD_RE, r"*\1*"),  # Bold
             (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
@@ -52,9 +62,9 @@ class SlackMarkdownConverter:
         ]
         self.inline_patterns: List[Tuple[re.Pattern, str]] = [
             (re.compile(r"!\[.*?\]\((.+?)\)", re.MULTILINE), r"<\1>"),  # Images to URL
-            (re.compile(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", re.MULTILINE), r"_\1_"),  # Italic
+            (self._ITALIC_RE, r"_\1_"),  # Italic
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
-            (re.compile(r"(?<!\*)\*\*(.+?)\*\*(?!\*)", re.MULTILINE), r"*\1*"),  # Bold
+            (self._BOLD_RE, r"*\1*"),  # Bold
             (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
@@ -303,8 +313,7 @@ class SlackMarkdownConverter:
         text, code_spans = self._protect_code_spans(text)
         text = self._protect_link_urls(text, code_spans)
 
-        text = re.sub(
-            r"(?<!\*)\*\*\*([^*\n]+?)\*\*\*(?!\*)",
+        text = self._BOLD_ITALIC_RE.sub(
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
             text,
         )
@@ -389,8 +398,7 @@ class SlackMarkdownConverter:
         line, code_spans = self._protect_code_spans(line)
         line = self._protect_link_urls(line, code_spans)
 
-        line = re.sub(
-            r"(?<!\*)\*\*\*([^*\n]+?)\*\*\*(?!\*)",
+        line = self._BOLD_ITALIC_RE.sub(
             lambda m: f"{self.triple_start}{m.group(1)}{self.triple_end}",
             line,
         )
