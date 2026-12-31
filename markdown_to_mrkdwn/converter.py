@@ -115,6 +115,12 @@ class SlackMarkdownConverter:
     _BOLD_RE = re.compile(
         r"(?<!\*)\*\*(?!\**\s)((?:(?!\s\*\*+[^\s*]).)+?)(?<!\s)(?<!\s\*)\*\*(?!\*)"
     )
+    # "__" with an ASCII letter or digit on its outer side is inside a word (only
+    # ASCII, so Japanese text keeps working). The text ends before a "__" that can
+    # only open, which also keeps the search linear.
+    _UNDERLINE_BOLD_RE = re.compile(
+        r"(?<![A-Za-z0-9_])__((?:(?!(?<![A-Za-z0-9_])__+[A-Za-z0-9]).)+?)__(?!_*[A-Za-z0-9])"
+    )
 
     def __init__(self, encoding="utf-8"):
         """
@@ -146,7 +152,7 @@ class SlackMarkdownConverter:
             (re.compile(r"^# (.+?)\s*$", re.MULTILINE), r"*\1*"),  # H1 as bold
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, r"*\1*"),  # Bold
-            (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
+            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"^> (.+)", re.MULTILINE), r"> \1"),  # Blockquote
@@ -158,7 +164,7 @@ class SlackMarkdownConverter:
             (self._ITALIC_RE, r"_\1_"),  # Italic
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, r"*\1*"),  # Bold
-            (re.compile(r"__(.+?)__", re.MULTILINE), r"*\1*"),  # Underline as bold
+            (self._UNDERLINE_BOLD_RE, r"*\1*"),  # Underline as bold
             (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"~~(.+?)~~", re.MULTILINE), r"~\1~"),  # Strikethrough
