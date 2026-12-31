@@ -784,6 +784,91 @@ _italic_ | <https://example.com|link>
 • Item 2"""
         self.assertEqual(self.converter.convert(markdown), expected)
         
+    def test_code_block_in_list_item_is_not_converted(self):
+        code = "a = __init__ * b [a](b)"
+        for item, indent, expected_item in [
+            ("- item", "    ", "• item"),
+            ("- item", "        ", "• item"),
+            ("* item", "\t", "• item"),
+            ("1. a\n   - b\n", "     ", "1. a\n   • b\n"),
+        ]:
+            for fence in ("```", "~~~", "````"):
+                with self.subTest(item=item, indent=indent, fence=fence):
+                    block = "\n".join(indent + line for line in (fence + "py", code, "", fence))
+                    expected = "\n".join(indent + line for line in ("```py", code, "", "```"))
+                    self.assertEqual(
+                        self.converter.convert(f"{item}\n{block}\nafter **b**"),
+                        f"{expected_item}\n{expected}\nafter *b*",
+                    )
+
+    def test_code_block_on_list_marker_line(self):
+        for marker, expected_marker in [("- ", "• "), ("1. ", "1. "), ("- - ", "• - ")]:
+            with self.subTest(marker=marker):
+                indent = " " * len(marker)
+                markdown = f"{marker}```py\n{indent}__x__\n{indent}```\nafter **b**"
+                result = self.converter.convert(markdown)
+                lines = result.split("\n")
+                self.assertEqual(lines[0], f"{expected_marker}```py")
+                self.assertEqual(lines[1], f"{indent}__x__")
+                self.assertEqual(lines[2].strip(), "```")
+                self.assertEqual(lines[3], "after *b*")
+
+    def test_code_block_in_blockquote_is_not_converted(self):
+        markdown = "> ~~~~js\n> __x__ [a](b)\n>\n> > *y*\n> ~~~~\n> **q**\n\nafter **b**"
+        expected = "> ```js\n> __x__ [a](b)\n>\n> > *y*\n> ```\n> *q*\n\nafter *b*"
+        self.assertEqual(self.converter.convert(markdown), expected)
+        # Lists in blockquotes and blockquotes in lists
+        self.assertEqual(
+            self.converter.convert("> - ```\n>   __x__\n>   ```\n> **b**"),
+            "> - ```\n>   __x__\n>   ```\n> *b*",
+        )
+        self.assertEqual(
+            self.converter.convert("- > ```\n  > __x__\n  > ```\n- **b**"),
+            "• > ```\n  > __x__\n  > ```\n• *b*",
+        )
+
+    def test_unclosed_code_block_in_blockquote_ends_with_the_quote(self):
+        self.assertEqual(
+            self.converter.convert("> ```\n> __x__\nafter **b**"), "> ```\n> __x__\nafter *b*"
+        )
+
+    def test_code_block_in_list_item_ends_only_at_its_closing_fence(self):
+        code = "    __x__\n- **a**\n\n**b**\n# c\n    ```py"
+        self.assertEqual(
+            self.converter.convert(f"- a\n    ````\n{code}\n    ````\n**d**"),
+            "• a\n    ```\n" + code.replace("```", "`\u200b`\u200b`") + "\n    ```\n*d*",
+        )
+        self.assertEqual(self.converter.convert("- ```\n**b**\n\n**c**"), "• ```\n**b**\n\n**c**")
+
+    def test_nested_code_block_without_indentation(self):
+        table = "|a|b|\n|-|-|\n|__c__|d|"
+        for block in (
+            f"- a\n    ```\n__x__\n{table}\n    ```",
+            f"- a\n    ```\n    x\n__y__\n{table}\n    ```",
+            f"- a\n    ```\n{table}\n```",
+        ):
+            with self.subTest(block=block):
+                self.assertEqual(
+                    self.converter.convert(f"{block}\nafter **b**\n\n{table}"),
+                    "•" + block[1:] + "\nafter *b*\n\n*a* | *b*\n*c* | d",
+                )
+
+    def test_backticks_inside_nested_code_block_are_split(self):
+        split = "`\u200b`\u200b`"
+        self.assertEqual(
+            self.converter.convert("- a\n    ~~~\n    ```\n    <!here>\n    ~~~"),
+            f"• a\n    ```\n    {split}\n    <!here>\n    ```",
+        )
+        self.assertEqual(
+            self.converter.convert("> ~~~\n> ```\n> ~~~"), f"> ```\n> {split}\n> ```"
+        )
+
+    def test_indented_fence_outside_list_is_not_a_code_block(self):
+        self.assertEqual(
+            self.converter.convert("text\n\n    ```\n    **b**\n    ```"),
+            "text\n\n    ```\n    *b*\n    ```",
+        )
+
     def test_list_item_with_complex_combined_formatting(self):
         markdown = "- Item with ~strikethrough~, ***bold italic***, and a [`link`](http://ex.com)"
         expected = "• Item with ~strikethrough~, *_bold italic_*, and a <http://ex.com|`link`>"
