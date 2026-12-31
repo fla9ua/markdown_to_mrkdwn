@@ -359,11 +359,11 @@ class SlackMarkdownConverter:
             separator_line = table_lines[1]
             data_lines = table_lines[2:] if len(table_lines) > 2 else []
 
-            headers = [cell.strip() for cell in header_line.strip("|").split("|")]
+            headers = self._split_table_row(header_line)
 
             rows = []
             for line in data_lines:
-                cells = [self._convert_table_cell(cell.strip()) for cell in line.strip("|").split("|")]
+                cells = [self._convert_table_cell(cell) for cell in self._split_table_row(line)]
                 rows.append(cells)
 
             result = []
@@ -377,6 +377,20 @@ class SlackMarkdownConverter:
             return placeholder
 
         return table_pattern.sub(convert_table, markdown)
+
+    # As in GFM, a pipe after a backslash is part of the cell, also in inline code.
+    _CELL_SEPARATOR_RE = re.compile(r"(?<!\\)\|")
+
+    def _split_table_row(self, line: str) -> List[str]:
+        """Split a table row into cells, writing escaped pipes as plain ones."""
+        row = line.lstrip("|")
+        body = row.rstrip("|")
+        if body != row and body.endswith("\\"):
+            body += "|"  # the first pipe stripped off was escaped
+        return [
+            cell.strip().replace("\\|", "|")
+            for cell in self._CELL_SEPARATOR_RE.split(body)
+        ]
 
     # Inline code: a run of backticks closed by a run of the same length.
     _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")

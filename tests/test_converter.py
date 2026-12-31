@@ -584,6 +584,27 @@ _italic_ | <https://example.com|link>
 <https://example.com/image.png> | *_bold italic_*"""
         self.assertEqual(self.converter.convert(markdown), expected)
         
+    def test_escaped_pipes_do_not_split_table_cells(self):
+        separator = "|---|---|\n"
+        cases = [
+            (r"| x \| y | z |", "x | y | z"),
+            (r"| `a \| b` | **c\|d** |", "`a | b` | *c|d*"),
+            (r"| a | b \||", "a | b |"),
+            (r"| a | b \|", "a | b |"),
+            (r"| \| a | b |", "| a | b"),
+            (r"| a \\| b | c |", r"a \| b | c"),
+        ]
+        for row, expected in cases:
+            with self.subTest(row=row):
+                body = self.converter.convert("| h | i |\n" + separator + row)
+                self.assertEqual(body, "*h* | *i*\n" + expected)
+                header = self.converter.convert(row + "\n" + separator + "| 1 | 2 |")
+                self.assertEqual(header.split("\n")[1], "1 | 2")
+        self.assertEqual(
+            self.converter.convert("| a \\| b | c |\n" + separator + "| 1 | 2 |"),
+            "*a | b* | *c*\n1 | 2",
+        )
+
     def test_error_handling(self):
         """Test that the converter returns the original markdown when an exception occurs."""
         # Create a converter with a method that will raise an exception
