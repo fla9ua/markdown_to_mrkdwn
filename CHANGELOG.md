@@ -3,6 +3,8 @@
 
 
 ## [Unreleased]
+
+## [0.4.3] - 2026-12-31
 ### Fixed
 - Fixed links and images whose URL contains parentheses or Markdown characters, or is followed by a title, e.g. `[Foo](https://example.com/Foo_(bar))` became `<https://example.com/Foo_(bar|Foo>)` [#48](https://github.com/fla9ua/markdown_to_mrkdwn/pull/48)
 
