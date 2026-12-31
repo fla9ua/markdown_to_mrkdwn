@@ -827,17 +827,18 @@ _italic_ | <https://example.com|link>
             "• > ```\n  > __x__\n  > ```\n• *b*",
         )
 
-    def test_unclosed_nested_code_block_ends_with_its_container(self):
-        for markdown, expected in [
-            ("> ```\n> __x__\nafter **b**", "> ```\n> __x__\nafter *b*"),
-            ("- a\n    ```\n    __x__\n- **b**", "• a\n    ```\n    __x__\n• *b*"),
-            (
-                "- a\n    ```\n    __x__\n\nafter **b**\n\n```\n__y__\n```\n**c**",
-                "• a\n    ```\n    __x__\n\nafter *b*\n\n```\n__y__\n```\n*c*",
-            ),
-        ]:
-            with self.subTest(markdown=markdown):
-                self.assertEqual(self.converter.convert(markdown), expected)
+    def test_unclosed_code_block_in_blockquote_ends_with_the_quote(self):
+        self.assertEqual(
+            self.converter.convert("> ```\n> __x__\nafter **b**"), "> ```\n> __x__\nafter *b*"
+        )
+
+    def test_code_block_in_list_item_ends_only_at_its_closing_fence(self):
+        code = "    __x__\n- **a**\n\n**b**\n# c\n    ```py"
+        self.assertEqual(
+            self.converter.convert(f"- a\n    ````\n{code}\n    ````\n**d**"),
+            "• a\n    ```\n" + code.replace("```", "`\u200b`\u200b`") + "\n    ```\n*d*",
+        )
+        self.assertEqual(self.converter.convert("- ```\n**b**\n\n**c**"), "• ```\n**b**\n\n**c**")
 
     def test_nested_code_block_without_indentation(self):
         table = "|a|b|\n|-|-|\n|__c__|d|"
