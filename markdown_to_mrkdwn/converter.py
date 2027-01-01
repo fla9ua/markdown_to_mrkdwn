@@ -463,31 +463,38 @@ class SlackMarkdownConverter:
 
         return self._LINK_URL_RE.sub(protect, text)
 
-    # A link around one or more images, such as a badge. The alt text may contain one
-    # level of brackets, e.g. "[CI] Build".
+    # A link around one or more images, such as a badge, and maybe text. The alt text
+    # may contain one level of brackets, e.g. "[CI] Build".
     _IMAGE = r"!\[([^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*)\]\([^()]*\)"
     _IMAGE_RE = re.compile(_IMAGE)
-    _LINKED_IMAGE_RE = re.compile(rf"(?<!!)\[(\s*(?:{_IMAGE}\s*)+)\]\(([^()]+)\)")
+    _LINKED_IMAGE_RE = re.compile(rf"(?<!!)\[((?:[^\[\]]*{_IMAGE})+[^\[\]]*)\]\(([^()]+)\)")
 
     def _protect_linked_images(self, text: str, spans: List[str]) -> str:
         """
-        Replace links around images with placeholders too, adding them to ``spans``.
-        Slack cannot nest links, so the label is the alt text of the images.
+        Replace images inside links with placeholders for their alt text, adding it to
+        ``spans``: Slack cannot nest links. The link itself is converted later, unless
+        it has no text at all.
         """
 
         def restore(part):
             part = self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], part)
             return re.sub("[\x02\x03]", "", part).strip()
 
-        def protect(match):
-            label = restore(self._IMAGE_RE.sub(r"\1", match.group(1)))
-            # "<" and ">" would end the label early or start another link
-            label = label.replace("<", "&lt;").replace(">", "&gt;")
-            url = restore(match.group(3))
-            spans.append(f"<{url}|{label}>" if label else f"<{url}>")
+        def protect(part):
+            spans.append(part)
             return f"\x00{len(spans) - 1}\x00"
 
-        return self._LINKED_IMAGE_RE.sub(protect, text)
+        def protect_alt(match):
+            # "<" and ">" would end the label early or start another link
+            alt = restore(match.group(1)).replace("<", "&lt;").replace(">", "&gt;")
+            return protect(alt) if alt else ""
+
+        def convert(match):
+            label = self._IMAGE_RE.sub(protect_alt, match.group(1)).strip()
+            url = match.group(3)
+            return f"[{label}]({url})" if label else protect(f"<{restore(url)}>")
+
+        return self._LINKED_IMAGE_RE.sub(convert, text)
 
     # A URL written as text: whole inside angle brackets. Otherwise it ends before
     # "**", "~~" and trailing punctuation or emphasis markers, and may contain one
