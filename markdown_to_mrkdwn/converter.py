@@ -126,6 +126,11 @@ class SlackMarkdownConverter:
         r"(?<![A-Za-z0-9_])__((?:(?!(?<![A-Za-z0-9_])__+[A-Za-z0-9]).)+?)__(?!_*[A-Za-z0-9])"
     )
 
+    # A match starts at the first "[" before the URL, which may be an earlier
+    # bracket than the one that opens the link: see _convert_link.
+    _LINK_RE = re.compile(r"\[(.+?)\]\((.+?)\)")
+    _BRACKET_RE = re.compile(r"(?<!\\)[\[\]]")  # Not escaped
+
     def __init__(self, encoding="utf-8"):
         """
         Initializes the SlackMarkdownConverter with a specified encoding.
@@ -157,7 +162,7 @@ class SlackMarkdownConverter:
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, "\x02*\\1*\x03"),  # Bold
             (self._UNDERLINE_BOLD_RE, "\x02*\\1*\x03"),  # Underline as bold
-            (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
+            (self._LINK_RE, self._convert_link),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"^> (.+)", re.MULTILINE), r"> \1"),  # Blockquote
             (re.compile(r"^\x02?(---|\*\*\*|___)\x03?$", re.MULTILINE), r"──────────"),  # Horizontal line
@@ -169,13 +174,33 @@ class SlackMarkdownConverter:
             (re.compile(r"(^|\s)~\*\*(.+?)\*\*(\s|$)", re.MULTILINE), r"\1 *\2* \3"),  # Bold with space handling
             (self._BOLD_RE, "\x02*\\1*\x03"),  # Bold
             (self._UNDERLINE_BOLD_RE, "\x02*\\1*\x03"),  # Underline as bold
-            (re.compile(r"\[(.+?)\]\((.+?)\)", re.MULTILINE), r"<\2|\1>"),  # Links
+            (self._LINK_RE, self._convert_link),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"~~(.+?)~~", re.MULTILINE), "\x02~\\1~\x03"),  # Strikethrough
         ]
         # Placeholders for triple emphasis
         self.triple_start = "%%BOLDITALIC_START%%"
         self.triple_end = "%%BOLDITALIC_END%%"
+
+    def _convert_link(self, match) -> str:
+        """
+        Convert a link. As in CommonMark, its text starts at the "[" that the
+        "]" before the URL closes, so "[1] see [a](b)" has the link text "a"
+        and "[1] see " is kept as it is.
+        """
+        text, url = match.groups()
+        open_brackets = [-1]  # The "[" that the match starts with
+        for bracket in self._BRACKET_RE.finditer(text):
+            if bracket.group() == "[":
+                open_brackets.append(bracket.start())
+            elif open_brackets:
+                open_brackets.pop()
+        start = open_brackets[-1] if open_brackets else -1
+        if start < 0:
+            return f"<{url}|{text}>"
+        if start == len(text) - 1:
+            return match.group(0)  # No link text: unchanged, like "[](b)"
+        return f"[{text[:start]}<{url}|{text[start + 1:]}>"
 
     def _convert_heading(self, match) -> str:
         """

@@ -3,6 +3,8 @@
 
 
 ## [Unreleased]
+### Fixed
+- Fixed links taking in the text from an earlier `[` on the same line, e.g. `[1] see [docs](https://example.com)` became `<https://example.com|1] see [docs>` and `[[docs](https://example.com)]` became `<https://example.com|[docs>]`
 
 ## [0.5.0] - 2026-12-31
 ### Fixed
