@@ -114,6 +114,37 @@ class TestSlackMarkdownConverter(unittest.TestCase):
             "<http://example.com|link>",
         )
 
+    def test_link_text_starts_at_its_own_bracket(self):
+        url = "https://example.com"
+        cases = [
+            (f"As shown in [1], see [the docs]({url}).", f"As shown in [1], see <{url}|the docs>."),
+            (f"[WIP] Update [README]({url})", f"[WIP] Update <{url}|README>"),
+            (f"array[0] is described [here]({url})", f"array[0] is described <{url}|here>"),
+            (f"[a] and [b]({url}) and [c]({url})", f"[a] and <{url}|b> and <{url}|c>"),
+            (f"[[google]({url})]", f"[<{url}|google>]"),
+            (f"[ [a]({url})", f"[ <{url}|a>"),
+            (f"[a]b [c]({url})", f"[a]b <{url}|c>"),
+            (f"[a [b] [c]({url})", f"[a [b] <{url}|c>"),
+            (f"[a [*b*]({url}/__c__)", f"[a <{url}/__c__|_b_>"),
+            (f"[a [`b[`]({url})", f"[a <{url}|`b[`>"),
+            (f"[a [![b]({url}/c.png)]({url})", f"[a <{url}|b>"),
+            (f"[a []({url})", f"[a []({url})"),  # no link text: kept, like [](url)
+            # Brackets that are closed inside the link text belong to it, as before
+            (f"[[1]]({url})", f"<{url}|[1]>"),
+            (f"[a [b [c]] d]({url})", f"<{url}|a [b [c]] d>"),
+            (f"[a \\[ b]({url})", f"<{url}|a \\[ b>"),
+            (f"[1] [a \\[ b]({url})", f"[1] <{url}|a \\[ b>"),
+            (f"[a]b]({url})", f"<{url}|a]b>"),
+        ]
+        for markdown, expected in cases:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
+                self.assertEqual(self.converter.convert(f"- {markdown}"), f"• {expected}")
+                self.assertEqual(self.converter.convert(f"## {markdown}"), f"*{expected}*")
+                self.assertEqual(
+                    self.converter.convert(f"| h |\n|---|\n| {markdown} |"), f"*h*\n{expected}"
+                )
+
     def test_link_urls_are_kept(self):
         for url in (
             "https://en.wikipedia.org/wiki/Foo_(bar)",
