@@ -3,6 +3,8 @@
 
 
 ## [Unreleased]
+### Fixed
+- Fixed links around an image, such as badges, becoming a link inside a link, e.g. `[![Build](https://example.com/b.png)](https://example.com)` became `<https://example.com|<https://example.com/b.png>>`. The label is now the image's alt text
 
 ## [0.5.0] - 2026-12-31
 ### Fixed
