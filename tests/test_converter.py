@@ -127,7 +127,7 @@ class TestSlackMarkdownConverter(unittest.TestCase):
             (f"[a [b] [c]({url})", f"[a [b] <{url}|c>"),
             (f"[a [*b*]({url}/__c__)", f"[a <{url}/__c__|_b_>"),
             (f"[a [`b[`]({url})", f"[a <{url}|`b[`>"),
-            (f"[a [![b]({url}/c.png)]({url})", f"[a <{url}|<{url}/c.png>>"),
+            (f"[a [![b]({url}/c.png)]({url})", f"[a <{url}|b>"),
             (f"[a []({url})", f"[a []({url})"),  # no link text: kept, like [](url)
             # Brackets that are closed inside the link text belong to it, as before
             (f"[[1]]({url})", f"<{url}|[1]>"),
@@ -326,6 +326,28 @@ class TestSlackMarkdownConverter(unittest.TestCase):
 
     def test_convert_blockquote(self):
         self.assertEqual(self.converter.convert("> quote"), "> quote")
+
+    def test_convert_linked_images(self):
+        link, image = "https://example.com/a_(b)", "https://example.com/__i__.png"
+        cases = {
+            f"[![Build]({image})]({link})": f"<{link}|Build>",
+            f"[![]({image})]({link})": f"<{link}>",
+            f'[![Build]({image} "Title")]({link} "Title")': f"<{link}|Build>",
+            f"[![A]({image})]({link}) [![B]({image})]({link})": f"<{link}|A> <{link}|B>",
+            f"[![A]({image}) ![B]({image})]({link})": f"<{link}|A B>",
+            f"[![[CI] Build]({image})]({link})": f"<{link}|[CI] Build>",
+            f"[![Node >= 18]({image})]({link})": f"<{link}|Node &gt;= 18>",
+            f"[![`>=18`]({image})]({link})": f"<{link}|`&gt;=18`>",
+            f"[![[CI] Build]({image})]({link}) [docs]({link})": f"<{link}|[CI] Build> <{link}|docs>",
+            f"[![a*]({image})]({link}) (*b*)": f"<{link}|a*> (_b_)",
+            f"`[![Build]({image})]({link})`": f"`[![Build]({image})]({link})`",
+            f"- [![Build]({image})]({link})": f"• <{link}|Build>",
+            f"| a |\n|---|\n| [![Build]({image})]({link}) |": f"*a*\n<{link}|Build>",
+            f"![Build]({image}) [docs]({link})": f"<{image}> <{link}|docs>",
+        }
+        for markdown, expected in cases.items():
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
 
     def test_convert_images(self):
         self.assertEqual(

@@ -463,6 +463,32 @@ class SlackMarkdownConverter:
 
         return self._LINK_URL_RE.sub(protect, text)
 
+    # A link around one or more images, such as a badge. The alt text may contain one
+    # level of brackets, e.g. "[CI] Build".
+    _IMAGE = r"!\[([^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*)\]\([^()]*\)"
+    _IMAGE_RE = re.compile(_IMAGE)
+    _LINKED_IMAGE_RE = re.compile(rf"(?<!!)\[(\s*(?:{_IMAGE}\s*)+)\]\(([^()]+)\)")
+
+    def _protect_linked_images(self, text: str, spans: List[str]) -> str:
+        """
+        Replace links around images with placeholders too, adding them to ``spans``.
+        Slack cannot nest links, so the label is the alt text of the images.
+        """
+
+        def restore(part):
+            part = self._CODE_SPAN_PLACEHOLDER_RE.sub(lambda m: spans[int(m.group(1))], part)
+            return re.sub("[\x02\x03]", "", part).strip()
+
+        def protect(match):
+            label = restore(self._IMAGE_RE.sub(r"\1", match.group(1)))
+            # "<" and ">" would end the label early or start another link
+            label = label.replace("<", "&lt;").replace(">", "&gt;")
+            url = restore(match.group(3))
+            spans.append(f"<{url}|{label}>" if label else f"<{url}>")
+            return f"\x00{len(spans) - 1}\x00"
+
+        return self._LINKED_IMAGE_RE.sub(protect, text)
+
     # A URL written as text: whole inside angle brackets. Otherwise it ends before
     # "**", "~~" and trailing punctuation or emphasis markers, and may contain one
     # level of balanced parentheses. Trailing "_" are captured separately.
@@ -519,6 +545,7 @@ class SlackMarkdownConverter:
         """
         text, code_spans = self._protect_code_spans(text)
         text = self._protect_link_urls(text, code_spans)
+        text = self._protect_linked_images(text, code_spans)
         text = self._protect_bare_urls(text, code_spans)
 
         text = self._BOLD_ITALIC_RE.sub(
@@ -587,6 +614,7 @@ class SlackMarkdownConverter:
 
         line, code_spans = self._protect_code_spans(line)
         line = self._protect_link_urls(line, code_spans)
+        line = self._protect_linked_images(line, code_spans)
         line = self._protect_bare_urls(line, code_spans)
 
         line = self._BOLD_ITALIC_RE.sub(
