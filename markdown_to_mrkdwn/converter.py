@@ -203,14 +203,18 @@ class SlackMarkdownConverter:
         return f"[{text[:start]}<{url}|{text[start + 1:]}>"
 
     def _convert_heading(self, match) -> str:
+        """Wrap a heading in bold."""
+        return f"*{self._remove_bold(match.group(1))}*"
+
+    def _remove_bold(self, text: str) -> str:
         """
-        Wrap a heading in bold, dropping the bold markers inside it: the whole
-        heading is bold already, and Slack does not nest bold.
+        Drop the bold markers inside a heading or table header: the whole text
+        is bold already, and Slack does not nest bold.
         """
         text = re.sub(
             re.escape(self.triple_start) + r"(.*?)" + re.escape(self.triple_end),
             "\x02_\\1_\x03",
-            match.group(1),
+            text,
         )
 
         def unbold(bold):
@@ -218,8 +222,7 @@ class SlackMarkdownConverter:
             return bold.group(1) if bold.group(1).strip("*_") else bold.group(0)
 
         text = self._BOLD_RE.sub(unbold, text)
-        text = self._UNDERLINE_BOLD_RE.sub(unbold, text)
-        return f"*{text}*"
+        return self._UNDERLINE_BOLD_RE.sub(unbold, text)
 
     def register_plugin(self, name: str, converter_func: Callable[[str], str], 
                        priority: int = 50, scope: str = "line", timing: str = "after") -> None:
@@ -388,7 +391,10 @@ class SlackMarkdownConverter:
             separator_line = table_lines[1]
             data_lines = table_lines[2:] if len(table_lines) > 2 else []
 
-            headers = self._split_table_row(header_line)
+            headers = [
+                self._convert_table_cell(cell, header=True)
+                for cell in self._split_table_row(header_line)
+            ]
 
             rows = []
             for line in data_lines:
@@ -396,7 +402,7 @@ class SlackMarkdownConverter:
                 rows.append(cells)
 
             result = []
-            result.append(" | ".join(f"*{header}*" for header in headers))
+            result.append(" | ".join(headers))
 
             for row in rows:
                 result.append(" | ".join(row))
@@ -543,12 +549,13 @@ class SlackMarkdownConverter:
     _TIGHT_START_RE = re.compile(rf"(?<=[')\]}}\x03]|{_TIGHT_CHAR})\x02")
     _TIGHT_END_RE = re.compile(rf"\x03(?=[(&]|{_TIGHT_CHAR})")
 
-    def _convert_table_cell(self, text: str) -> str:
+    def _convert_table_cell(self, text: str, header: bool = False) -> str:
         """
         Convert inline Markdown formatting supported inside table cells.
 
-        Tables are extracted before normal line conversion, so body cells need
-        their own inline formatting pass to match non-table text behavior.
+        Tables are extracted before normal line conversion, so cells need their
+        own inline formatting pass to match non-table text behavior. Header
+        cells are wrapped in bold, unless they are empty.
         """
         text, code_spans = self._protect_code_spans(text)
         text = self._protect_link_urls(text, code_spans)
@@ -560,6 +567,9 @@ class SlackMarkdownConverter:
             text,
         )
 
+        if header:
+            text = self._remove_bold(text)
+
         for pattern, replacement in self.inline_patterns:
             text = pattern.sub(replacement, text)
 
@@ -570,7 +580,8 @@ class SlackMarkdownConverter:
             flags=re.MULTILINE,
         )
 
-        return self._restore_code_spans(text, code_spans)
+        text = self._restore_code_spans(text, code_spans)
+        return f"*{text}*" if header and text else text
 
     # Slack ends a code block at any ```, so backtick runs inside a block are
     # split with zero-width spaces to keep the block contained.
