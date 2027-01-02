@@ -3,12 +3,18 @@
 
 
 ## [Unreleased]
+
+## [0.5.1] - 2027-01-02
 ### Fixed
-- Fixed horizontal rules with more than three characters or with spaces between them not being converted, e.g. `-----` was left as it is and `- - -` became `• - -`
-- Fixed links around an image, such as badges, becoming a link inside a link, e.g. `[![Build](https://example.com/b.png)](https://example.com)` became `<https://example.com|<https://example.com/b.png>>`. The label is now the image's alt text, also when the link contains other text, e.g. `[![icon](https://example.com/i.png) Docs](https://example.com)`
-- Fixed links taking in the text from an earlier `[` on the same line, e.g. `[1] see [docs](https://example.com)` became `<https://example.com|1] see [docs>` and `[[docs](https://example.com)]` became `<https://example.com|[docs>]`
-- Fixed a table right after another table and a blank line being converted as more rows of the first one, and the blank line after a table being dropped
-- Fixed Markdown in table headers not being converted, e.g. `| **Name** |` became `***Name***`, and empty headers becoming `**`
+- Fixed horizontal rules with more than three characters or with spaces between them not being converted, e.g. `-----` was left as it is and `- - -` became `• - -` [#71](https://github.com/fla9ua/markdown_to_mrkdwn/pull/71)
+- Fixed links around an image, such as badges, becoming a link inside a link, e.g. `[![Build](https://example.com/b.png)](https://example.com)` became `<https://example.com|<https://example.com/b.png>>`. The label is now the image's alt text, also when the link contains other text, e.g. `[![icon](https://example.com/i.png) Docs](https://example.com)` [#67](https://github.com/fla9ua/markdown_to_mrkdwn/pull/67) [#68](https://github.com/fla9ua/markdown_to_mrkdwn/pull/68)
+- Fixed links taking in the text from an earlier `[` on the same line, e.g. `[1] see [docs](https://example.com)` became `<https://example.com|1] see [docs>` and `[[docs](https://example.com)]` became `<https://example.com|[docs>]` [#66](https://github.com/fla9ua/markdown_to_mrkdwn/pull/66)
+- Fixed a table right after another table and a blank line being converted as more rows of the first one, and the blank line after a table being dropped [#70](https://github.com/fla9ua/markdown_to_mrkdwn/pull/70)
+- Fixed Markdown in table headers not being converted, e.g. `| **Name** |` became `***Name***`, and empty headers becoming `**` [#69](https://github.com/fla9ua/markdown_to_mrkdwn/pull/69)
+
+### Changed
+- The blank line after a table is now kept [#70](https://github.com/fla9ua/markdown_to_mrkdwn/pull/70)
+- A line such as `-----` right under text is now converted to a horizontal line, like `---` [#71](https://github.com/fla9ua/markdown_to_mrkdwn/pull/71)
 
 ## [0.5.0] - 2026-12-31
 ### Fixed
