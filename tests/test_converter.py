@@ -680,6 +680,26 @@ _italic_ | <https://example.com|link>
 <https://example.com/image.png> | *_bold italic_*"""
         self.assertEqual(self.converter.convert(markdown), expected)
         
+    def test_convert_table_with_inline_formatting_header_cells(self):
+        cases = [
+            ("**Name**", "*Name*"),
+            ("__Name__", "*Name*"),
+            ("**Name** (new)", "*Name (new)*"),
+            ("*Name*", "*_Name_*"),
+            ("***Name***", "*_Name_*"),
+            ("**a *b* c**", "*a _b_ c*"),
+            ("~~Name~~", "*~Name~*"),
+            ("[Docs](https://example.com)", "*<https://example.com|Docs>*"),
+            ("**[Docs](https://example.com/__a__)**", "*<https://example.com/__a__|Docs>*"),
+            ("`**kwargs`", "*`**kwargs`*"),
+            ("2 * 3", "*2 * 3*"),
+            ("", ""),
+        ]
+        for header, expected in cases:
+            with self.subTest(header=header):
+                markdown = f"| {header} | B |\n|---|---|\n| 1 | 2 |"
+                self.assertEqual(self.converter.convert(markdown).split("\n"), [f"{expected} | *B*", "1 | 2"])
+
     def test_escaped_pipes_do_not_split_table_cells(self):
         separator = "|---|---|\n"
         cases = [
@@ -700,6 +720,21 @@ _italic_ | <https://example.com|link>
             self.converter.convert("| a \\| b | c |\n" + separator + "| 1 | 2 |"),
             "*a | b* | *c*\n1 | 2",
         )
+
+    def test_blank_line_ends_table(self):
+        table = "| A | B |\n|---|---|\n| 1 | 2 |"
+        converted = "*A* | *B*\n1 | 2"
+        cases = [
+            (f"{table}\n\n{table}", f"{converted}\n\n{converted}"),
+            (f"{table}\n\n\n{table}", f"{converted}\n\n\n{converted}"),
+            (f"{table}  \n \n{table}", f"{converted}\n\n{converted}"),
+            (f"{table}\n\n**text**", f"{converted}\n\n*text*"),
+            (f"| A | B |\n|---|---|\n\n{table}", f"*A* | *B*\n\n{converted}"),
+            ("| A |\n\n|---|\n| 1 |", "| A |\n\n|---|\n| 1 |"),
+        ]
+        for markdown, expected in cases:
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(markdown), expected)
 
     def test_error_handling(self):
         """Test that the converter returns the original markdown when an exception occurs."""
@@ -1295,6 +1330,7 @@ Code block with table:
         expected = """Table outside:
 *Header 1* | *Header 2*
 Value 1 | Value 2
+
 Code block with table:
 ```
 | col1 | col2 |
