@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 ### Fixed
+- Fixed horizontal rules with more than three characters or with spaces between them not being converted, e.g. `-----` was left as it is and `- - -` became `• - -`
 - Fixed links around an image, such as badges, becoming a link inside a link, e.g. `[![Build](https://example.com/b.png)](https://example.com)` became `<https://example.com|<https://example.com/b.png>>`. The label is now the image's alt text, also when the link contains other text, e.g. `[![icon](https://example.com/i.png) Docs](https://example.com)`
 - Fixed links taking in the text from an earlier `[` on the same line, e.g. `[1] see [docs](https://example.com)` became `<https://example.com|1] see [docs>` and `[[docs](https://example.com)]` became `<https://example.com|[docs>]`
 
