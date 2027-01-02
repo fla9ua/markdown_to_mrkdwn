@@ -363,6 +363,19 @@ class TestSlackMarkdownConverter(unittest.TestCase):
     def test_convert_horizontal_rule(self):
         self.assertEqual(self.converter.convert("---"), "──────────")
 
+    def test_convert_horizontal_rule_variants(self):
+        rules = ["-----", "- - -", "* * *", "_ _ _", "______", "**********", "-\t-\t- ", "   ---"]
+        for rule in rules:
+            with self.subTest(rule=rule):
+                self.assertEqual(self.converter.convert(f"a\n\n{rule}\n\nb"), "a\n\n──────────\n\nb")
+        # Too short, mixed characters, other text, indented 4 spaces
+        cases = {"--": "--", "- -": "• -", "-*-": "-*-", "- - x": "• - x", "    ---": "    ---"}
+        for markdown, expected in cases.items():
+            with self.subTest(markdown=markdown):
+                self.assertEqual(self.converter.convert(f"a\n\n{markdown}"), f"a\n\n{expected}")
+        code = "```\n-----\n- - -\n```"
+        self.assertEqual(self.converter.convert(code), code)
+
     def test_empty_string(self):
         self.assertEqual(self.converter.convert(""), "")
 

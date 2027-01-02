@@ -147,6 +147,8 @@ class SlackMarkdownConverter:
         self.plugin_order: List[str] = []  # Plugin execution order
         # Use compiled regex patterns for better performance
         self.patterns: List[Tuple[re.Pattern, str]] = [
+            # Horizontal line: 3 or more of one character. First, as "- - -" looks like a list
+            (re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$", re.MULTILINE), r"──────────"),
             (re.compile(r"^(\s*)[-*+] \[([ ])\] (.+)", re.MULTILINE), r"\1• ☐ \3"),  # Unchecked task list
             (re.compile(r"^(\s*)[-*+] \[([xX])\] (.+)", re.MULTILINE), r"\1• ☑ \3"),  # Checked task list
             (re.compile(r"^(\s*)[-*+] (.+)", re.MULTILINE), r"\1• \2"),  # Unordered list
@@ -165,7 +167,6 @@ class SlackMarkdownConverter:
             (self._LINK_RE, self._convert_link),  # Links
             (re.compile(r"`(.+?)`", re.MULTILINE), r"`\1`"),  # Inline code
             (re.compile(r"^> (.+)", re.MULTILINE), r"> \1"),  # Blockquote
-            (re.compile(r"^\x02?(---|\*\*\*|___)\x03?$", re.MULTILINE), r"──────────"),  # Horizontal line
             (re.compile(r"~~(.+?)~~", re.MULTILINE), "\x02~\\1~\x03"),  # Strikethrough
         ]
         self.inline_patterns: List[Tuple[re.Pattern, str]] = [
