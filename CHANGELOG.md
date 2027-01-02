@@ -6,6 +6,7 @@
 ### Fixed
 - Fixed links around an image, such as badges, becoming a link inside a link, e.g. `[![Build](https://example.com/b.png)](https://example.com)` became `<https://example.com|<https://example.com/b.png>>`. The label is now the image's alt text, also when the link contains other text, e.g. `[![icon](https://example.com/i.png) Docs](https://example.com)`
 - Fixed links taking in the text from an earlier `[` on the same line, e.g. `[1] see [docs](https://example.com)` became `<https://example.com|1] see [docs>` and `[[docs](https://example.com)]` became `<https://example.com|[docs>]`
+- Fixed a table right after another table and a blank line being converted as more rows of the first one, and the blank line after a table being dropped
 - Fixed Markdown in table headers not being converted, e.g. `| **Name** |` became `***Name***`, and empty headers becoming `**`
 
 ## [0.5.0] - 2026-12-31

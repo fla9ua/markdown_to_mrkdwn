@@ -366,8 +366,9 @@ class SlackMarkdownConverter:
         Returns:
             str: The text with tables converted to Slack's format.
         """
+        # [^\S\n] keeps a match from running past a blank line, which ends the table
         table_pattern = re.compile(
-            r"^\|(.+)\|\s*$\n^\|[-:| ]+\|\s*$(\n^\|.+\|\s*$)*", re.MULTILINE
+            r"^\|(.+)\|[^\S\n]*$\n^\|[-:| ]+\|[^\S\n]*$(\n^\|.+\|[^\S\n]*$)*", re.MULTILINE
         )
 
         tracker = _FenceTracker()
